@@ -192,7 +192,18 @@ def verify_loaded_data(
     cursor.execute(
         f"""
         SELECT COUNT(DISTINCT DEVICE_ID),
-               COALESCE(COUNT_IF(GEO_LOCATION IS NULL), 0)
+               COALESCE(COUNT_IF(GEO_LOCATION IS NULL), 0),
+               COALESCE(COUNT_IF(
+                   GEO_LOCATION IS NOT NULL
+                   AND (
+                       ABS(ST_X(GEO_LOCATION) - LONGITUDE) > 1e-9
+                       OR ABS(ST_Y(GEO_LOCATION) - LATITUDE) > 1e-9
+                   )
+               ), 0),
+               COALESCE(COUNT_IF(
+                   LATITUDE NOT BETWEEN 18.40 AND 18.65
+                   OR LONGITUDE NOT BETWEEN 73.75 AND 74.00
+               ), 0)
         FROM {DATABASE}.{SCHEMA}.GPS_PINGS
         """
     )
@@ -202,17 +213,44 @@ def verify_loaded_data(
         raise RuntimeError("Snowflake GPS_PINGS unique-device count mismatches the CSV.")
     if int(gps_result[1]) != 0:
         raise RuntimeError("Snowflake GPS_PINGS contains NULL GEOGRAPHY points.")
+    if int(gps_result[2]) != 0:
+        raise RuntimeError(
+            "Snowflake GPS_PINGS GEOGRAPHY coordinates do not match "
+            "longitude/latitude columns."
+        )
+    if int(gps_result[3]) != 0:
+        raise RuntimeError("Snowflake GPS_PINGS contains out-of-range Pune coordinates.")
 
     for table_name in ("STORE_LOCATIONS", "COMMERCIAL_ZONES"):
         cursor.execute(
             f"""
             SELECT COALESCE(COUNT_IF(GEO_LOCATION IS NULL), 0)
+                   , COALESCE(COUNT_IF(
+                       GEO_LOCATION IS NOT NULL
+                       AND (
+                           ABS(ST_X(GEO_LOCATION) - LONGITUDE) > 1e-9
+                           OR ABS(ST_Y(GEO_LOCATION) - LATITUDE) > 1e-9
+                       )
+                   ), 0)
+                   , COALESCE(COUNT_IF(
+                       LATITUDE NOT BETWEEN 18.40 AND 18.65
+                       OR LONGITUDE NOT BETWEEN 73.75 AND 74.00
+                   ), 0)
             FROM {DATABASE}.{SCHEMA}.{table_name}
             """
         )
         result = cursor.fetchone()
         if result is None or int(result[0]) != 0:
             raise RuntimeError(f"{table_name} contains NULL GEOGRAPHY points.")
+        if int(result[1]) != 0:
+            raise RuntimeError(
+                f"{table_name} GEOGRAPHY coordinates do not match "
+                "longitude/latitude columns."
+            )
+        if int(result[2]) != 0:
+            raise RuntimeError(
+                f"{table_name} contains out-of-range Pune coordinates."
+            )
     print(f"Unique GPS devices: {expected_devices:,}; NULL GEOGRAPHY points: 0")
 
 

@@ -1,0 +1,12 @@
+SELECT 'GPS_PINGS' AS SOURCE_NAME
+WHERE NOT EXISTS (SELECT 1 FROM {{ source('raw', 'gps_pings') }})
+
+UNION ALL
+
+SELECT 'STORE_LOCATIONS' AS SOURCE_NAME
+WHERE NOT EXISTS (SELECT 1 FROM {{ source('raw', 'store_locations') }})
+
+UNION ALL
+
+SELECT 'COMMERCIAL_ZONES' AS SOURCE_NAME
+WHERE NOT EXISTS (SELECT 1 FROM {{ source('raw', 'commercial_zones') }})

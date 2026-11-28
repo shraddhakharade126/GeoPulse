@@ -1,0 +1,69 @@
+version: 2
+
+models:
+  - name: stg_gps_pings
+    description: Type-normalized GPS source rows with valid WGS84 Geography points.
+    columns:
+      - name: DEVICE_ID
+        tests:
+          - not_null
+      - name: EVENT_TIMESTAMP
+        tests:
+          - not_null
+      - name: GEO_LOCATION
+        tests:
+          - not_null
+
+  - name: stg_store_locations
+    description: Type-normalized store dimension with valid Geography points.
+    columns:
+      - name: STORE_ID
+        tests:
+          - not_null
+          - unique
+      - name: STORE_NAME
+        tests:
+          - not_null
+
+  - name: int_store_gps_matches
+    description: One row per GPS ping/store pair within 500 meters; overlapping catchments intentionally yield multiple rows.
+    columns:
+      - name: DEVICE_ID
+        tests:
+          - not_null
+      - name: EVENT_TIMESTAMP
+        tests:
+          - not_null
+      - name: STORE_ID
+        tests:
+          - not_null
+          - relationships:
+              arguments:
+                to: ref('stg_store_locations')
+                field: STORE_ID
+
+  - name: fct_hourly_store_footfall
+    description: Per-store local-time hourly ping counts and distinct visitor counts.
+    columns:
+      - name: STORE_ID
+        tests:
+          - not_null
+          - relationships:
+              arguments:
+                to: ref('stg_store_locations')
+                field: STORE_ID
+      - name: STORE_NAME
+        tests:
+          - not_null
+      - name: VISIT_DATE
+        tests:
+          - not_null
+      - name: VISIT_HOUR
+        tests:
+          - not_null
+      - name: UNIQUE_VISITORS
+        tests:
+          - not_null
+      - name: TOTAL_GPS_PINGS
+        tests:
+          - not_null

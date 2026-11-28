@@ -1,0 +1,46 @@
+version: 2
+
+sources:
+  - name: raw
+    description: Original synthetic GeoPulse datasets loaded by the Snowflake COPY/MERGE pipeline.
+    database: "{{ env_var('SNOWFLAKE_DATABASE', 'GEOPULSE_DB') }}"
+    schema: RAW
+    tables:
+      - name: gps_pings
+        identifier: GPS_PINGS
+        description: One anonymized synthetic GPS ping per device and timestamp.
+        columns:
+          - name: DEVICE_ID
+            tests:
+              - not_null
+          - name: EVENT_TIMESTAMP
+            tests:
+              - not_null
+          - name: GEO_LOCATION
+            tests:
+              - not_null
+      - name: store_locations
+        identifier: STORE_LOCATIONS
+        description: The 12 synthetic retail store locations.
+        columns:
+          - name: STORE_ID
+            tests:
+              - not_null
+              - unique
+          - name: STORE_NAME
+            tests:
+              - not_null
+          - name: GEO_LOCATION
+            tests:
+              - not_null
+      - name: commercial_zones
+        identifier: COMMERCIAL_ZONES
+        description: The 8 synthetic commercial zones and configured radii.
+        columns:
+          - name: ZONE_ID
+            tests:
+              - not_null
+              - unique
+          - name: GEO_LOCATION
+            tests:
+              - not_null

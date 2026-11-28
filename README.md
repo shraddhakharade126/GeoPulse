@@ -118,15 +118,17 @@ Open `index.html` in a browser with an internet connection to preview the map
 and dashboard. Replace the sample values and markers with verified project data
 before using the dashboard to make or communicate business decisions.
 
-**Note:** This README describes the proposed project and its initial dashboard
-design. Actual datasets, implementation details, tools, and analytical results
-will be updated as development progresses.
+**Note:** The dashboard remains an illustrative prototype. Verified data and
+pipeline status are recorded in the Week 1 and Week 2 sections below and in
+the completion report.
 
 ## Synthetic GPS data
 
 The project includes a reproducible generator for fictional Pune mobility data.
 It does not use real people's location data or external APIs. From the project
-root, install the Python dependencies and run the script:
+root, install the Python dependencies and run the script only when intentionally
+regenerating the source datasets. Analytics pipelines read the existing files
+and do not need the generator:
 
 ```powershell
 python -m pip install -r requirements.txt
@@ -138,6 +140,7 @@ use, and run those commands in the integrated terminal. The script creates the
 `data` folder when needed and writes `gps_pings.csv`, `store_locations.csv`,
 and `commercial_zones.csv` there. It generates 100,000 GPS pings for 10,000
 devices for one simulated day and prints dataset validation summaries.
+Running the generator overwrites all three current CSV files.
 
 ## Snowflake setup
 
@@ -267,4 +270,90 @@ so no Sedona join counts or output datasets can be claimed yet. The local
 runtime also exposes Java 25, which is not supported by this project's
 PySpark 4.0 setup (Java 17 or 21 is required). Run the setup above with a
 supported JDK to generate and verify the actual results.
+
+## Week 1 and Week 2 architecture and run order
+
+The project keeps synthetic source CSVs unchanged in `data/`, uses Snowflake
+`GEOPULSE_DB.RAW` for the raw tables, uses PySpark/Sedona for local spatial
+preparation and catchment joins, and uses dbt/Snowflake for staging and hourly
+store footfall:
+
+1. Validate the existing source files locally.
+2. Configure Java 17 or 21, then prepare Day 2 Parquet, Day 3 catchments, and
+   Day 4 GPS/store matches in sequence.
+3. Configure Snowflake access locally, create the database/schema/tables/stage,
+   and run the idempotent CSV loader.
+4. Run dbt to build the hourly mart from the Snowflake raw tables.
+
+### Project folders
+
+```text
+data/                       Existing synthetic CSV source datasets
+scripts/                    CSV loader, Sedona pipelines, dbt and validation runners
+snowflake/                  Idempotent setup, load, and validation SQL
+dbt/models/staging/         Raw-source cleanup views
+dbt/models/intermediate/    500-meter GPS-to-store matches
+dbt/models/marts/           Hourly store footfall table
+dbt/tests/                  Source, key, relationship, and mart checks
+reports/                    Day and completion status reports
+output/day2/                Generated Spark Parquet inputs (ignored by Git)
+output/day3/                Generated store catchments (ignored by Git)
+outputs/                    Generated GPS/store join and validation outputs
+```
+
+### Snowflake and dbt setup
+
+1. Install project dependencies, which include `dbt-snowflake`:
+
+```powershell
+.\.venv\Scripts\python.exe -m pip install -r requirements.txt
+```
+
+2. Copy `.env.example` to `.env` and set your own `SNOWFLAKE_ACCOUNT` and
+   `SNOWFLAKE_USER`. Prefer browser SSO. Keep the file private and never commit
+   credentials. The dbt profile uses environment variables and does not
+   contain account secrets.
+3. In Snowsight, execute `snowflake/create_database.sql`,
+   `snowflake/create_tables.sql`, and `snowflake/file_format.sql` in that
+   order. Then run the connector test and idempotent loader:
+
+```powershell
+.\.venv\Scripts\python.exe scripts\test_snowflake_connection.py
+.\.venv\Scripts\python.exe scripts\load_to_snowflake.py
+```
+
+4. The dbt project in `dbt/` defines raw sources, staging views,
+   `int_store_gps_matches`, and the `fct_hourly_store_footfall` table. Execute
+   dbt through the helper so it loads the ignored `.env` into the process:
+
+```powershell
+.\.venv\Scripts\python.exe scripts\run_dbt.py parse
+.\.venv\Scripts\python.exe scripts\run_dbt.py debug
+.\.venv\Scripts\python.exe scripts\run_dbt.py test
+.\.venv\Scripts\python.exe scripts\run_dbt.py build
+.\.venv\Scripts\python.exe scripts\validate_hourly_footfall.py
+```
+
+The output schema defaults to `ANALYTICS`; dbt's custom `MARTS` model schema
+resolves to `ANALYTICS_MARTS`. The final model uses `ST_DWITHIN` on Snowflake
+`GEOGRAPHY` values with a 500-meter great-circle distance threshold. Sedona's
+catchments use projected UTM 43N planar buffers, so rare pings very close to a
+catchment edge can differ slightly between the two CRS/distance methods. A ping
+may contribute to more than one store when catchments overlap.
+`UNIQUE_VISITORS` is distinct by device
+within each store/hour; it must not be summed across stores as a citywide
+distinct count. Source timestamps are `TIMESTAMP_NTZ` synthetic Pune local
+wall-clock values; hourly buckets retain that local time and do not apply a
+session-timezone conversion. `validate_hourly_footfall.py` independently
+re-aggregates the dbt intermediate match rows with pandas and compares every
+hourly grain and count to the mart.
+
+### Completion status
+
+The source-data validation passed locally. Snowflake connection/loading,
+Sedona execution, and dbt execution are not claimed complete: this checkout
+has no local Snowflake `.env`, no generated Day 2–4 outputs, and only Java 25
+for a PySpark 4.0 installation that requires Java 17 or 21. See the
+[Week 1 and Week 2 audit report](./reports/week1_week2_completion.md) for the
+verified counts and remaining-work checklist.
 

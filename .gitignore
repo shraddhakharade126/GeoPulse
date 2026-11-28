@@ -4,3 +4,6 @@
 output/day2/
 output/day3/
 /outputs/
+/dbt/target/
+/dbt/dbt_packages/
+/dbt/logs/
