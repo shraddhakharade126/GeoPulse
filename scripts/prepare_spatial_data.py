@@ -215,8 +215,12 @@ def write_parquet(dataset_name: str, frame: DataFrame) -> Path:
     return output_path
 
 
-def create_sedona_session(app_name: str) -> SparkSession:
+def create_sedona_session(
+    app_name: str, shuffle_partitions: int = 4
+) -> SparkSession:
     """Create the shared Spark/Sedona session, including CRS transform support."""
+    if shuffle_partitions < 1:
+        raise ValueError("shuffle_partitions must be at least 1.")
     validate_java_runtime()
     return (
         SparkSession.builder.appName(app_name)
@@ -231,7 +235,7 @@ def create_sedona_session(app_name: str) -> SparkSession:
             "spark.kryo.registrator",
             "org.apache.sedona.core.serde.SedonaKryoRegistrator",
         )
-        .config("spark.sql.shuffle.partitions", "4")
+        .config("spark.sql.shuffle.partitions", str(shuffle_partitions))
         .getOrCreate()
     )
 

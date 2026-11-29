@@ -233,7 +233,7 @@ def main() -> None:
         # Both inputs are explicitly tagged EPSG:4326. GeoJSON is RFC 7946 WGS84.
         matches = gps.alias("gps").join(
             catchments.alias("store"),
-            expr("ST_Contains(store.catchment_geometry, gps.geometry)"),
+            expr("ST_Intersects(store.catchment_geometry, gps.geometry)"),
             "inner",
         ).select(
             *[col(f"gps.{column}") for column in GPS_COLUMNS],
@@ -253,7 +253,7 @@ def main() -> None:
         )
         unmatched_frame = gps.alias("gps").join(
             catchments.alias("store"),
-            expr("ST_Contains(store.catchment_geometry, gps.geometry)"),
+            expr("ST_Intersects(store.catchment_geometry, gps.geometry)"),
             "left_anti",
         )
         actual_unmatched = unmatched_frame.count()
@@ -275,7 +275,7 @@ def main() -> None:
             "points_matching_multiple_stores": multi_store_points,
             "extra_matches_from_multiple_catchments": total_matches - matched_points,
             "coordinate_reference_system": "EPSG:4326",
-            "spatial_predicate": "ST_Contains(catchment_polygon, gps_point)",
+            "spatial_predicate": "ST_Intersects(catchment_polygon, gps_point)",
             "store_wise_ping_counts": store_ping_counts,
         }
         with SUMMARY_JSON.open("w", encoding="utf-8") as summary_file:
