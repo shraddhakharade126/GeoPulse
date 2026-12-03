@@ -12,7 +12,7 @@ from dotenv import load_dotenv
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 DBT_PROJECT = PROJECT_ROOT / "dbt"
 LOCAL_DBT = PROJECT_ROOT / ".venv" / "Scripts" / "dbt.exe"
-COMMANDS = ("debug", "parse", "test", "build")
+COMMANDS = ("debug", "parse", "compile", "test", "build")
 
 
 def main() -> None:

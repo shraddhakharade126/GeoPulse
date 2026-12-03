@@ -24,12 +24,12 @@ from sedona.spark import SedonaContext
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 DATA_DIRECTORY = PROJECT_ROOT / "data"
 OUTPUT_DIRECTORY = PROJECT_ROOT / "output" / "day2"
-SEDONA_VERSION = "1.7.1"
+SEDONA_VERSION = "1.8.1"
 SEDONA_JAR = (
     "org.apache.sedona:sedona-spark-shaded-4.0_2.13:"
     f"{SEDONA_VERSION}"
 )
-GEOTOOLS_WRAPPER = f"org.datasyslab:geotools-wrapper:{SEDONA_VERSION}-28.5"
+GEOTOOLS_WRAPPER = f"org.datasyslab:geotools-wrapper:{SEDONA_VERSION}-33.1"
 TIMESTAMP_FORMAT = "yyyy-MM-dd HH:mm:ss"
 
 DATASETS = {

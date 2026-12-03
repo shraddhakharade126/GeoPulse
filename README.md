@@ -219,7 +219,7 @@ Outputs are `output/day3/store_catchments.geojson` (a WGS84 GeoJSON
 FeatureCollection with all 12 stores) and
 `output/day3/store_catchment_summary.csv` (store ID, name, and area in square
 meters). No source CSVs or dashboard files are modified. This script uses the
-GeoTools wrapper matching Sedona 1.7.1 for `ST_Transform`; Maven Central must
+GeoTools wrapper matching Sedona 1.8.1 for `ST_Transform`; Maven Central must
 be reachable when Spark first resolves its JVM dependencies.
 
 ### Day 3 verification status
@@ -227,11 +227,12 @@ be reachable when Spark first resolves its JVM dependencies.
 The source store CSV has 12 locations. The pipeline enforces one output
 polygon per unique store, polygon validity, EPSG:4326 output SRID, buffer-edge
 distance within 1 meter of 500 meters, and area within 2% of a 500-meter
-circle. These checks have not yet been observed on a Sedona run because this
-environment has only Java 25 (PySpark 4.0 requires Java 17 or 21) and the Day 2
-Parquet folders have not been generated. Install a supported JDK, run Day 2
-preparation, and then run the Day 3 command above before treating the outputs
-as validated.
+circle. A run was attempted with Java 21 and the matching Sedona 1.8.1 /
+GeoTools 33.1 artifacts. On this Windows host Spark then failed before creating
+its context because `HADOOP_HOME/bin/winutils.exe` is unavailable; the Day 2
+and Day 3 outputs therefore remain ungenerated. See the
+[mid-project review](./reports/mid_project_review.md) for the recorded
+limitation and next steps.
 
 ## Week 2 Day 4: GPS-to-store spatial join
 
@@ -240,7 +241,7 @@ This pipeline requires the existing Day 2 GPS Parquet
 (`output/day3/store_catchments.geojson`). It fails with an explicit prerequisite
 message if either is missing and does not regenerate pings or catchments.
 GeoJSON catchments and Day 2 GPS points are tagged with EPSG:4326 before Sedona
-evaluates `ST_Contains`. Matching rows preserve the original GPS fields and add
+evaluates `ST_Intersects`. Matching rows preserve the original GPS fields and add
 store ID/name. The CSV represents the GPS geometry as WKT; Parquet preserves it
 as a geometry column.
 
@@ -259,17 +260,16 @@ the Day 4 script itself never reruns them. Outputs are
 and unmatched points; total match rows; points within multiple catchments;
 and ping counts for all 12 stores. A ping may match multiple stores when
 500-meter catchments overlap, so total match rows can exceed distinct matched
-GPS points. `ST_Contains` matches points inside a polygon, excluding points
-exactly on its boundary.
+GPS points. `ST_Intersects` includes points on a polygon boundary.
 
 ### Day 4 verification status
 
-The Day 4 pipeline and prerequisite checks are implemented. The current
-workspace does not contain the Day 2 Parquet folders or Day 3 catchment GeoJSON,
-so no Sedona join counts or output datasets can be claimed yet. The local
-runtime also exposes Java 25, which is not supported by this project's
-PySpark 4.0 setup (Java 17 or 21 is required). Run the setup above with a
-supported JDK to generate and verify the actual results.
+The Day 4 pipeline and prerequisite checks are implemented, and its predicate
+uses `ST_Intersects` so boundary points are included. No Sedona join counts are
+claimed: the same Windows `winutils.exe` prerequisite prevents Spark startup.
+The separate million-point benchmark dataset is retained under
+`output/benchmarks/spatial_join/`; its results file records the failed Spark
+initialization. See the [mid-project review](./reports/mid_project_review.md).
 
 ## Week 1 and Week 2 architecture and run order
 
@@ -329,6 +329,7 @@ outputs/                    Generated GPS/store join and validation outputs
 ```powershell
 .\.venv\Scripts\python.exe scripts\run_dbt.py parse
 .\.venv\Scripts\python.exe scripts\run_dbt.py debug
+.\.venv\Scripts\python.exe scripts\run_dbt.py compile
 .\.venv\Scripts\python.exe scripts\run_dbt.py test
 .\.venv\Scripts\python.exe scripts\run_dbt.py build
 .\.venv\Scripts\python.exe scripts\validate_hourly_footfall.py
@@ -350,10 +351,60 @@ hourly grain and count to the mart.
 
 ### Completion status
 
-The source-data validation passed locally. Snowflake connection/loading,
-Sedona execution, and dbt execution are not claimed complete: this checkout
-has no local Snowflake `.env`, no generated Day 2–4 outputs, and only Java 25
-for a PySpark 4.0 installation that requires Java 17 or 21. See the
-[Week 1 and Week 2 audit report](./reports/week1_week2_completion.md) for the
-verified counts and remaining-work checklist.
+The source-data and local hourly-integrity audits passed. The benchmark input
+contains one million synthetic points in separate CSV batches, but its Sedona
+join did not start because this Windows host lacks `HADOOP_HOME/bin/winutils.exe`.
+dbt parsing passed; `dbt debug` and live compile/build/test require the missing
+Snowflake account/user configuration. These items are not marked complete.
+See the [mid-project review](./reports/mid_project_review.md) for actual
+results, caveats, commands, and required manual steps.
+
+## Mid-project review (2026-11-29)
+
+**Status: incomplete.** Existing Sedona and dbt implementations were audited,
+but this Windows host could not start Spark without Hadoop's Windows utilities,
+and no Snowflake account was configured. The dashboard and original CSVs remain
+untouched. See the [detailed review](./reports/mid_project_review.md) for
+evidence, findings, and limitations.
+
+The separate benchmark generator created 1,000,000 synthetic GPS rows in ten
+100,000-row CSV batches in 6.433 seconds. The Sedona join itself did not run:
+Spark failed during context initialization because `HADOOP_HOME` and
+`hadoop.home.dir` were unset and `winutils.exe` was unavailable. The recorded
+383,610,880-byte process-tree peak covers generation/startup only, not a join.
+No join counts, Spark execution metrics, or join peak-memory measurements are
+available. Benchmark files are isolated under the ignored
+`output/benchmarks/spatial_join/` directory.
+
+To retry on Windows, use Java 17 or 21 and configure `HADOOP_HOME` to a trusted,
+compatible Hadoop installation containing `bin\winutils.exe`; alternatively,
+run the same commands in Linux/WSL. Do not fetch an untrusted executable. From
+the project root, run:
+
+```powershell
+.\.venv\Scripts\python.exe scripts\benchmark_spatial_join.py --points 1000000 --sizes 100000,500000,1000000 --partitions 8
+```
+
+Each run receives a unique output folder and refuses to overwrite an existing
+benchmark dataset. Read its `results.json` for actual join counts, time,
+process-tree RSS, and Spark stage/task metrics; failed Spark startup is recorded
+there as well.
+
+The dbt project parsed successfully (4 models, 3 sources, 32 discovered tests),
+but no warehouse-backed debug, compile, build, or test completed. Configure
+your own account/user values in the ignored `.env` using `.env.example`, then
+run the dbt commands above. `externalbrowser` is the configured default
+authenticator; never commit credentials. After a successful build, run
+`scripts\validate_hourly_footfall.py` to compare the mart with an independent
+aggregation of Snowflake intermediate rows.
+
+The local Python audit is independent of both Sedona and Snowflake. It found
+54,439 matched and 45,561 unmatched points in the existing 100,000-row source
+using a Haversine 500-meter check; these are not benchmark or dbt counts. It
+validated 287 hourly rows with no missing values, duplicate keys, or invalid
+counts. One of 288 possible store-hour groups (`STORE008`, 02:00) had no
+matching pings and is absent from the observed-row aggregation; it is not a
+null count. For the simulated Pune-local day, the 17:00-20:59 window had
+19,877 visitor-hours versus 13,758 in 07:00-10:59 (+44.48%). These
+synthetic-data results are not claims about real-world traffic.
 

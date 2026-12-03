@@ -1,6 +1,7 @@
 """Generate and benchmark a separate synthetic GPS dataset with Sedona."""
 
 import argparse
+import csv
 import json
 import os
 import threading
@@ -10,28 +11,32 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
+import numpy as np
 import psutil
 from pyspark.sql import DataFrame, SparkSession
 from pyspark.sql.functions import (
     broadcast,
     coalesce,
     col,
-    concat,
     count,
     countDistinct,
     expr,
-    from_unixtime,
     lit,
-    lpad,
     pmod,
-    rand,
     sum as spark_sum,
     when,
+)
+from pyspark.sql.types import (
+    DoubleType,
+    LongType,
+    StringType,
+    StructField,
+    StructType,
+    TimestampType,
 )
 from sedona.spark import SedonaContext
 
 from create_store_catchments import build_catchments, validate_catchments
-from generate_gps_data import LATITUDE_BOUNDS, LONGITUDE_BOUNDS
 from prepare_spatial_data import (
     DATASETS,
     PROJECT_ROOT,
@@ -50,9 +55,20 @@ GPS_COLUMNS = [
     "benchmark_id",
     "geometry",
 ]
+GPS_FILE_COLUMNS = [
+    "DeviceID",
+    "Latitude",
+    "Longitude",
+    "Timestamp",
+    "Location_Type",
+    "benchmark_id",
+]
 PING_KEY = ["DeviceID", "Timestamp"]
 DEFAULT_POINTS = 1_000_000
 DEFAULT_SIZES = (100_000, 500_000, 1_000_000)
+GENERATION_BATCH_SIZE = 100_000
+LATITUDE_BOUNDS = (18.40, 18.65)
+LONGITUDE_BOUNDS = (73.75, 74.00)
 
 
 class ProcessTreeMemoryMonitor:
@@ -65,13 +81,16 @@ class ProcessTreeMemoryMonitor:
         self._thread: threading.Thread | None = None
         self.peak_rss_bytes = 0
         self.peak_process_count = 0
+        self._sampling_error: psutil.AccessDenied | None = None
 
     def _sample(self) -> None:
         processes = [self._root]
         try:
             processes.extend(self._root.children(recursive=True))
-        except (psutil.NoSuchProcess, psutil.AccessDenied):
-            pass
+        except psutil.NoSuchProcess:
+            return
+        except psutil.AccessDenied as error:
+            self._sampling_error = error
 
         rss_bytes = 0
         active_processes = 0
@@ -79,8 +98,10 @@ class ProcessTreeMemoryMonitor:
             try:
                 rss_bytes += process.memory_info().rss
                 active_processes += 1
-            except (psutil.NoSuchProcess, psutil.AccessDenied):
+            except psutil.NoSuchProcess:
                 continue
+            except psutil.AccessDenied as error:
+                self._sampling_error = error
         self.peak_rss_bytes = max(self.peak_rss_bytes, rss_bytes)
         self.peak_process_count = max(self.peak_process_count, active_processes)
 
@@ -102,6 +123,10 @@ class ProcessTreeMemoryMonitor:
         if self._thread is not None:
             self._thread.join()
         self._sample()
+        if self._sampling_error is not None:
+            raise RuntimeError(
+                "Could not sample memory for every Spark process."
+            ) from self._sampling_error
 
 
 def parse_sizes(value: str) -> tuple[int, ...]:
@@ -123,65 +148,84 @@ def parse_sizes(value: str) -> tuple[int, ...]:
     return sizes
 
 
-def create_benchmark_dataset(
-    spark: SparkSession, output_path: Path, point_count: int, partitions: int
-) -> None:
-    """Generate bounded synthetic points using Spark partitions and write once."""
+def create_benchmark_dataset(output_path: Path, point_count: int) -> int:
+    """Write deterministic, partitioned CSV batches without retaining all points."""
     if output_path.exists():
         raise FileExistsError(
             f"Refusing to overwrite benchmark dataset: {output_path}"
         )
+    output_path.mkdir(parents=True, exist_ok=False)
 
-    source = spark.range(0, point_count, numPartitions=partitions).withColumnRenamed(
-        "id", "benchmark_id"
-    )
     latitude_min, latitude_max = LATITUDE_BOUNDS
     longitude_min, longitude_max = LONGITUDE_BOUNDS
-    epoch_seconds = int(
-        datetime(2026, 11, 15, tzinfo=timezone.utc).timestamp()
-    )
-    gps = (
-        source.withColumn(
-            "DeviceID",
-            concat(lit("BENCH"), lpad(col("benchmark_id").cast("string"), 10, "0")),
+    generator = np.random.default_rng(seed=42)
+    batch_count = 0
+    for start in range(0, point_count, GENERATION_BATCH_SIZE):
+        end = min(start + GENERATION_BATCH_SIZE, point_count)
+        benchmark_ids = np.arange(start, end, dtype=np.int64)
+        size = end - start
+        latitudes = latitude_min + generator.random(size) * (
+            latitude_max - latitude_min
         )
-        .withColumn(
-            "Latitude",
-            lit(latitude_min) + rand(seed=42) * (latitude_max - latitude_min),
+        longitudes = longitude_min + generator.random(size) * (
+            longitude_max - longitude_min
         )
-        .withColumn(
-            "Longitude",
-            lit(longitude_min) + rand(seed=43) * (longitude_max - longitude_min),
+        timestamps = np.datetime_as_string(
+            np.datetime64("2026-11-15T00:00:00", "s")
+            + (benchmark_ids % 86_400).astype("timedelta64[s]"),
+            unit="s",
         )
-        .withColumn(
-            "Timestamp",
-            from_unixtime(
-                lit(epoch_seconds) + pmod(col("benchmark_id"), lit(86_400))
-            ).cast("timestamp"),
+        timestamps = np.char.replace(timestamps, "T", " ")
+        device_ids = np.char.add(
+            "BENCH", np.char.zfill(benchmark_ids.astype(str), 10)
         )
-        .withColumn(
-            "Location_Type",
-            when(pmod(col("benchmark_id"), lit(5)) == 0, "Shopping")
-            .when(pmod(col("benchmark_id"), lit(5)) == 1, "Commercial")
-            .when(pmod(col("benchmark_id"), lit(5)) == 2, "Residential")
-            .when(pmod(col("benchmark_id"), lit(5)) == 3, "Office")
-            .otherwise("Transit"),
+        location_types = generator.choice(
+            ["Shopping", "Commercial", "Residential", "Office", "Transit"],
+            size=size,
         )
-        .withColumn(
-            "geometry",
-            expr("ST_SetSRID(ST_Point(Longitude, Latitude), 4326)"),
-        )
-        .select(*GPS_COLUMNS)
-    )
-    gps.write.mode("errorifexists").parquet(str(output_path))
+        batch_path = output_path / f"part-{batch_count:05d}.csv"
+        with batch_path.open("w", encoding="utf-8", newline="") as batch_file:
+            writer = csv.writer(batch_file, lineterminator="\n")
+            writer.writerow(GPS_FILE_COLUMNS)
+            writer.writerows(
+                zip(
+                    device_ids,
+                    latitudes,
+                    longitudes,
+                    timestamps,
+                    location_types,
+                    benchmark_ids,
+                )
+            )
+        batch_count += 1
+    return batch_count
 
 
 def validate_benchmark_dataset(
     spark: SparkSession, dataset_path: Path, expected_count: int
 ) -> DataFrame:
     """Validate benchmark row count, unique IDs, coordinates, and geometry."""
-    gps = spark.read.parquet(str(dataset_path)).withColumn(
-        "geometry", expr("ST_SetSRID(geometry, 4326)")
+    schema = StructType(
+        [
+            StructField("DeviceID", StringType(), nullable=False),
+            StructField("Latitude", DoubleType(), nullable=False),
+            StructField("Longitude", DoubleType(), nullable=False),
+            StructField("Timestamp", TimestampType(), nullable=False),
+            StructField("Location_Type", StringType(), nullable=False),
+            StructField("benchmark_id", LongType(), nullable=False),
+        ]
+    )
+    gps = (
+        spark.read.option("header", "true")
+        .option("mode", "FAILFAST")
+        .option("timestampFormat", "yyyy-MM-dd HH:mm:ss")
+        .schema(schema)
+        .csv(str(dataset_path))
+        .withColumn(
+            "geometry",
+            expr("ST_SetSRID(ST_Point(Longitude, Latitude), 4326)"),
+        )
+        .select(*GPS_COLUMNS)
     )
     missing_columns = set(GPS_COLUMNS) - set(gps.columns)
     if missing_columns:
@@ -232,7 +276,9 @@ def collect_spark_metrics(spark: SparkSession, group_id: str) -> dict[str, Any]:
     tracker = spark.sparkContext.statusTracker()
     stage_ids: set[int] = set()
     for job_id in tracker.getJobIdsForGroup(group_id):
-        stage_ids.update(tracker.getStageIdsForJob(job_id))
+        job_info = tracker.getJobInfo(job_id)
+        if job_info is not None:
+            stage_ids.update(int(stage_id) for stage_id in job_info.stageIds)
 
     stages = []
     for stage_id in sorted(stage_ids):
@@ -409,8 +455,10 @@ def main() -> None:
         "created_at_utc": datetime.now(timezone.utc).isoformat(),
         "dataset_path": str(dataset_path),
         "dataset_points": arguments.points,
+        "dataset_format": "CSV, one file per 100,000-point generation batch",
         "benchmark_sizes": list(arguments.sizes),
         "partitions": arguments.partitions,
+        "spark_runtime_initialized": False,
         "coordinate_bounds": {
             "latitude": list(LATITUDE_BOUNDS),
             "longitude": list(LONGITUDE_BOUNDS),
@@ -425,11 +473,24 @@ def main() -> None:
     spark: SparkSession | None = None
     memory_monitor = ProcessTreeMemoryMonitor()
     try:
+        memory_monitor.start()
+        generation_started = time.perf_counter()
+        batch_count = create_benchmark_dataset(dataset_path, arguments.points)
+        results["dataset_generation_seconds"] = round(
+            time.perf_counter() - generation_started, 3
+        )
+        results["dataset_file_count"] = batch_count
+        results["dataset_bytes"] = sum(
+            path.stat().st_size for path in dataset_path.glob("part-*.csv")
+        )
+        write_results(results_path, results)
         spark = create_sedona_session(
             "GeoPulse-Spatial-Benchmark",
             shuffle_partitions=arguments.partitions,
         )
         SedonaContext.create(spark)
+        results["spark_runtime_initialized"] = True
+        write_results(results_path, results)
 
         store_file, store_schema = DATASETS["store_locations"]
         stores = read_dataset(spark, store_file, store_schema)
@@ -440,14 +501,10 @@ def main() -> None:
                 f"Expected 12 validated store catchments, found {len(catchment_rows)}."
             )
 
-        create_benchmark_dataset(
-            spark, dataset_path, arguments.points, arguments.partitions
-        )
         all_gps = validate_benchmark_dataset(spark, dataset_path, arguments.points)
         results["validated_catchments"] = len(catchment_rows)
         results["results"] = []
 
-        memory_monitor.start()
         for point_count in arguments.sizes:
             result = benchmark_size(
                 spark,
@@ -485,6 +542,12 @@ def main() -> None:
         print(f"Benchmark results: {results_path}")
     except Exception as error:
         results["status"] = "failed"
+        results["sampled_process_tree_peak_rss_bytes"] = (
+            memory_monitor.peak_rss_bytes
+        )
+        results["sampled_process_tree_peak_process_count"] = (
+            memory_monitor.peak_process_count
+        )
         results["error"] = {
             "type": type(error).__name__,
             "message": str(error),
