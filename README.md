@@ -107,20 +107,19 @@ GeoPulse aims to transform location-based retail and mobility data into useful a
 
 ## 11. Initial Dashboard Design
 
-The repository includes a responsive dashboard prototype in `index.html`.
-It sketches an overview for footfall activity, local areas, mobility trends, and
-high-level insights. The activity panel uses an interactive OpenStreetMap view
-centered on Pune; the heat circles and dashboard figures are illustrative only,
-not based on a collected or validated dataset. The reporting-period selector
-and sample report export demonstrate the intended interactions.
+The repository includes a responsive dashboard in `index.html` with values from
+the independent local Haversine audit. On 15 November 2026, the calculation found
+54,439 GPS pings within 500 m of at least one store, with Viman Nagar Square as
+the busiest catchment (6,393 unique devices) and 18:00 as the peak matched hour
+(4,654 pings). The map uses all 12 local store coordinates and 500 m catchment
+circles. The report export downloads the corresponding verified local summary.
 
 Open `index.html` in a browser with an internet connection to preview the map
 and dashboard. Replace the sample values and markers with verified project data
 before using the dashboard to make or communicate business decisions.
 
-**Note:** The dashboard remains an illustrative prototype. Verified data and
-pipeline status are recorded in the Week 1 and Week 2 sections below and in
-the completion report.
+**Note:** The displayed footfall data comes from the synthetic GPS dataset. It
+is a local independent calculation, not a Snowflake or dbt production result.
 
 ## Synthetic GPS data
 
