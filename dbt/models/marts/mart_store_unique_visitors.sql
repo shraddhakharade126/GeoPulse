@@ -1,0 +1,8 @@
+SELECT
+    STORE_ID,
+    STORE_NAME,
+    VISIT_DATE,
+    TIME_PERIOD,
+    COUNT(*) AS UNIQUE_VISITORS
+FROM {{ ref('int_store_visitor_periods') }}
+GROUP BY STORE_ID, STORE_NAME, VISIT_DATE, TIME_PERIOD

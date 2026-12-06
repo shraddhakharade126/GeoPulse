@@ -1,0 +1,8 @@
+SELECT
+    DEVICE_ID,
+    STORE_ID,
+    VISIT_DATE,
+    TIME_PERIOD
+FROM {{ ref('int_store_visitor_periods') }}
+GROUP BY DEVICE_ID, STORE_ID, VISIT_DATE, TIME_PERIOD
+HAVING COUNT(*) > 1

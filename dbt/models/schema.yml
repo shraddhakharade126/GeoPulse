@@ -42,6 +42,26 @@ models:
                 to: ref('stg_store_locations')
                 field: STORE_ID
 
+  - name: int_store_visitor_periods
+    description: One row per device, store, local date, and time period. Repeated pings are deduplicated. Source TIMESTAMP_NTZ values are treated as Pune local wall time (Asia/Kolkata); MORNING is 07:00-10:59 and EVENING is 17:00-20:59. The date window is inclusive and configurable with analysis_start_date and analysis_end_date dbt vars.
+    columns:
+      - name: DEVICE_ID
+        tests:
+          - not_null
+      - name: STORE_ID
+        tests:
+          - not_null
+          - relationships:
+              arguments:
+                to: ref('stg_store_locations')
+                field: STORE_ID
+      - name: VISIT_DATE
+        tests:
+          - not_null
+      - name: TIME_PERIOD
+        tests:
+          - not_null
+
   - name: fct_hourly_store_footfall
     description: Per-store local-time hourly ping counts and distinct visitor counts.
     columns:
@@ -65,5 +85,70 @@ models:
         tests:
           - not_null
       - name: TOTAL_GPS_PINGS
+        tests:
+          - not_null
+
+  - name: mart_store_unique_visitors
+    description: Daily unique visitor count per store for ALL_DAY, MORNING (07:00-10:59), EVENING (17:00-20:59), and OTHER local periods; duplicate pings from one device count once.
+    columns:
+      - name: STORE_ID
+        tests:
+          - not_null
+          - relationships:
+              arguments:
+                to: ref('stg_store_locations')
+                field: STORE_ID
+      - name: VISIT_DATE
+        tests:
+          - not_null
+      - name: TIME_PERIOD
+        tests:
+          - not_null
+      - name: UNIQUE_VISITORS
+        tests:
+          - not_null
+
+  - name: mart_multi_store_visitors
+    description: Anonymized devices seen at multiple stores in the same local date and time period; repeated pings are deduplicated at device/store grain.
+    columns:
+      - name: DEVICE_ID
+        tests:
+          - not_null
+      - name: VISIT_DATE
+        tests:
+          - not_null
+      - name: STORES_VISITED
+        tests:
+          - not_null
+
+  - name: mart_store_overlap
+    description: Daily pairwise visitor overlap and directional percentages by local time period. Percentages describe visitor overlap, not sales cannibalization.
+    columns:
+      - name: STORE_ID_A
+        tests:
+          - not_null
+      - name: STORE_ID_B
+        tests:
+          - not_null
+      - name: VISIT_DATE
+        tests:
+          - not_null
+      - name: TIME_PERIOD
+        tests:
+          - not_null
+      - name: OVERLAPPING_VISITORS
+        tests:
+          - not_null
+
+  - name: mart_cannibalization_summary
+    description: Analysis-window pairwise unique visitor overlap and directional percentages across the inclusive configured dates; visitor overlap alone does not establish sales cannibalization.
+    columns:
+      - name: STORE_ID_A
+        tests:
+          - not_null
+      - name: STORE_ID_B
+        tests:
+          - not_null
+      - name: OVERLAPPING_VISITORS
         tests:
           - not_null
