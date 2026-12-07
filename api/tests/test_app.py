@@ -1,0 +1,135 @@
+import json
+import unittest
+from unittest.mock import patch
+
+from api.app import ApiConfigurationError, app
+
+
+class GeoPulseApiTests(unittest.TestCase):
+    def setUp(self):
+        app.config["TESTING"] = True
+        self.client = app.test_client()
+
+    @patch("api.app._query_rows", return_value=[{
+        "min_date": "2026-11-15",
+        "max_date": "2026-11-15",
+    }])
+    def test_date_range_reports_available_mart_coverage(self, query_rows):
+        response = self.client.get("/api/date-range")
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.get_json()["data"]["max_date"], "2026-11-15")
+        self.assertEqual(response.get_json()["timezone"], "Asia/Kolkata")
+        self.assertIn("FCT_HOURLY_STORE_FOOTFALL", query_rows.call_args.args[0])
+
+    @patch("api.app._query_rows", return_value=[{
+        "store_id": "STORE001",
+        "store_name": "Example Store",
+        "latitude": 18.5,
+        "longitude": 73.9,
+    }])
+    def test_stores_reads_location_rows(self, query_rows):
+        response = self.client.get("/api/stores")
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.get_json()["data"][0]["store_id"], "STORE001")
+        self.assertIn("RAW.STORE_LOCATIONS", query_rows.call_args.args[0])
+
+    @patch(
+        "api.app._connect",
+        side_effect=ApiConfigurationError(
+            "Missing server-side Snowflake settings: SNOWFLAKE_ACCOUNT, SNOWFLAKE_USER"
+        ),
+    )
+    def test_missing_snowflake_settings_are_reported_without_credentials(self, connect):
+        response = self.client.get("/api/stores")
+
+        self.assertEqual(response.status_code, 503)
+        self.assertIn("SNOWFLAKE_ACCOUNT", response.get_json()["error"])
+        self.assertNotIn("password", response.get_json()["error"].lower())
+
+    @patch("api.app._query_rows", return_value=[])
+    def test_hourly_endpoint_applies_validated_filters(self, query_rows):
+        response = self.client.get(
+            "/api/footfall/hourly?start_date=2026-11-15&end_date=2026-11-15"
+            "&store_id=STORE001&time_period=MORNING"
+        )
+
+        self.assertEqual(response.status_code, 200)
+        sql, params = query_rows.call_args.args
+        self.assertIn("f.STORE_ID = %s", sql)
+        self.assertIn("THEN 'MORNING'", sql)
+        self.assertEqual(params, ("2026-11-15", "2026-11-15", "STORE001", "MORNING"))
+
+    @patch("api.app._query_rows")
+    def test_invalid_date_range_is_rejected_before_query(self, query_rows):
+        response = self.client.get(
+            "/api/visitors/unique?start_date=2026-11-16&end_date=2026-11-15"
+        )
+
+        self.assertEqual(response.status_code, 400)
+        query_rows.assert_not_called()
+
+    @patch("api.app._query_rows", return_value=[])
+    def test_unique_visitors_accepts_date_store_and_period_filters(self, query_rows):
+        response = self.client.get(
+            "/api/visitors/unique?start_date=2026-11-15&end_date=2026-11-15"
+            "&store_id=STORE001&time_period=EVENING"
+        )
+
+        self.assertEqual(response.status_code, 200)
+        sql, params = query_rows.call_args.args
+        self.assertIn("MART_STORE_UNIQUE_VISITORS", sql)
+        self.assertEqual(
+            params,
+            ("2026-11-15", "2026-11-15", "STORE001", "EVENING"),
+        )
+
+    @patch("api.app._query_rows", return_value=[])
+    def test_overlap_store_filter_matches_either_pair_side(self, query_rows):
+        response = self.client.get(
+            "/api/overlap?store_id=STORE001&time_period=EVENING"
+        )
+
+        self.assertEqual(response.status_code, 200)
+        sql, params = query_rows.call_args.args
+        self.assertIn("(STORE_ID_A = %s OR STORE_ID_B = %s)", sql)
+        self.assertEqual(params, ("EVENING", "STORE001", "STORE001"))
+
+    @patch("api.app._query_rows", return_value=[{
+        "store_id": "STORE001",
+        "store_name": "Example Store",
+        "geojson": json.dumps({
+            "type": "Polygon",
+            "coordinates": [[[73.9, 18.5], [73.91, 18.5], [73.9, 18.5]]],
+        }),
+    }])
+    def test_catchments_returns_geojson_feature_collection(self, query_rows):
+        response = self.client.get("/api/catchments")
+
+        self.assertEqual(response.status_code, 200)
+        body = response.get_json()
+        self.assertEqual(body["type"], "FeatureCollection")
+        self.assertEqual(body["features"][0]["properties"]["store_id"], "STORE001")
+        self.assertEqual(body["metadata"]["radius_meters"], 500)
+
+    @patch("api.app._query_rows")
+    def test_window_summary_rejects_daily_filters(self, query_rows):
+        response = self.client.get(
+            "/api/overlap/summary?start_date=2026-11-15&end_date=2026-11-15"
+        )
+
+        self.assertEqual(response.status_code, 400)
+        query_rows.assert_not_called()
+
+    @patch("api.app._query_rows", return_value=[])
+    def test_window_summary_reads_configured_mart(self, query_rows):
+        response = self.client.get("/api/overlap/summary")
+
+        self.assertEqual(response.status_code, 200)
+        self.assertIn("not evidence of sales cannibalization", response.get_json()["interpretation"])
+        self.assertIn("MART_CANNIBALIZATION_SUMMARY", query_rows.call_args.args[0])
+
+
+if __name__ == "__main__":
+    unittest.main()

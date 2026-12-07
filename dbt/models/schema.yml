@@ -109,15 +109,19 @@ models:
           - not_null
 
   - name: mart_multi_store_visitors
-    description: Anonymized devices seen at multiple stores in the same local date and time period; repeated pings are deduplicated at device/store grain.
+    description: Anonymized devices seen at multiple stores during the configured inclusive analysis window; repeated pings and repeat dates are deduplicated at device/store grain.
     columns:
       - name: DEVICE_ID
         tests:
           - not_null
-      - name: VISIT_DATE
+          - unique
+      - name: STORES_VISITED
         tests:
           - not_null
-      - name: STORES_VISITED
+      - name: ANALYSIS_START_DATE
+        tests:
+          - not_null
+      - name: ANALYSIS_END_DATE
         tests:
           - not_null
 
@@ -150,5 +154,11 @@ models:
         tests:
           - not_null
       - name: OVERLAPPING_VISITORS
+        tests:
+          - not_null
+      - name: ANALYSIS_START_DATE
+        tests:
+          - not_null
+      - name: ANALYSIS_END_DATE
         tests:
           - not_null

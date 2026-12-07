@@ -21,6 +21,11 @@ def main() -> None:
         description="Run dbt using GeoPulse's local Snowflake profile."
     )
     parser.add_argument("command", choices=COMMANDS)
+    parser.add_argument(
+        "dbt_args",
+        nargs=argparse.REMAINDER,
+        help="Additional arguments forwarded to dbt, such as --vars.",
+    )
     arguments = parser.parse_args()
 
     load_dotenv(PROJECT_ROOT / ".env")
@@ -55,6 +60,7 @@ def main() -> None:
             str(DBT_PROJECT),
             "--profiles-dir",
             str(DBT_PROJECT),
+            *arguments.dbt_args,
         ],
         cwd=PROJECT_ROOT,
         check=False,

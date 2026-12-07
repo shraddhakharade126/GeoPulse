@@ -407,3 +407,96 @@ null count. For the simulated Pune-local day, the 17:00-20:59 window had
 19,877 visitor-hours versus 13,758 in 07:00-10:59 (+44.48%). These
 synthetic-data results are not claims about real-world traffic.
 
+## Week 3: visitor overlap, Kepler.gl, and Snowflake API
+
+The original Leaflet dashboard remains in the repository and is unchanged.
+The new React application is isolated under `frontend/`; the read-only Flask
+API is under `api/`. Neither application fabricates analytics: map and table
+data are loaded from `RAW.STORE_LOCATIONS` and dbt-generated tables in
+`ANALYTICS_MARTS`. Catchment polygons are returned as WGS84 GeoJSON by applying
+Snowflake's 500-meter `ST_BUFFER` to the existing store GEOGRAPHY values; the
+missing local Sedona GeoJSON is not regenerated or modified.
+
+### Visitor-overlap dbt models
+
+The new models deduplicate repeated pings at device/store/date/period grain:
+
+- `int_store_visitor_periods` — inclusive configurable date range, local date,
+  store and time-period visitor grain.
+- `mart_store_unique_visitors` — daily visitors by store and `ALL_DAY`,
+  `MORNING`, `EVENING`, or `OTHER` time period.
+- `mart_multi_store_visitors` — anonymized device IDs observed at more than one
+  store during the configured analysis window.
+- `mart_store_overlap` — every store pair by date/time period, including
+  zero-overlap pairs, visitor denominators, directional percentages and
+  Jaccard similarity.
+- `mart_cannibalization_summary` — unique visitors and pair overlap across the
+  full configured date window, including the window boundaries.
+
+Source `TIMESTAMP_NTZ` is treated as Pune local wall time (`Asia/Kolkata`);
+morning is 07:00–10:59 and evening is 17:00–20:59. The inclusive window
+defaults to all available source dates (`1900-01-01` through `2999-12-31`).
+Pass explicit bounds to dbt to scope the analysis. These metrics measure
+visitor overlap only and do not establish sales cannibalization.
+
+```powershell
+.\.venv\Scripts\python.exe scripts\run_dbt.py build --vars "{analysis_start_date: '2026-11-15', analysis_end_date: '2026-11-15'}"
+```
+
+The helper forwards additional arguments to dbt. `dbt build` includes model
+tests; use `scripts\run_dbt.py test` to rerun tests separately after a
+warehouse build.
+
+### Start the new dashboard
+
+1. Configure the root `.env` using `.env.example`; Snowflake credentials stay
+   server-side. Complete the existing Snowflake/dbt setup and build the marts
+   first.
+2. An authorized Snowflake administrator should run
+   `snowflake/create_api_role.sql` and grant `GEOPULSE_READ_ONLY` to the API
+   service user. The API uses that least-privilege role by default; set
+   `SNOWFLAKE_API_ROLE` if your role has a different approved name.
+3. Start the API from the project root:
+
+```powershell
+.\.venv\Scripts\python.exe -m pip install -r requirements.txt
+.\.venv\Scripts\python.exe api\app.py
+```
+
+4. In a separate terminal, install and start the React app:
+
+```powershell
+cd frontend
+Copy-Item .env.example .env
+npm install
+npm run dev
+```
+
+Set `VITE_MAPBOX_TOKEN` in `frontend/.env` to a public Mapbox access token for
+Kepler.gl's basemap. It is a browser-visible map token, not a Snowflake
+credential. Do not put Snowflake settings in any `VITE_*` variable. The date
+filter initializes from the maximum date found in the hourly dbt mart; store,
+time period and date filters query the API and refresh the map and tables.
+Kepler.gl provides interactive layer visibility and legend controls.
+
+API endpoints, environment settings, and deployment notes are documented in
+[`api/README.md`](./api/README.md). Local endpoint tests and the React
+production build can be run with:
+
+```powershell
+.\.venv\Scripts\python.exe -m unittest api.tests.test_app -v
+cd frontend
+npm run build
+```
+
+### Week 3 verification boundary
+
+The new React bundle builds and API route/validation tests pass with mocked
+Snowflake responses. An independent local Python-versus-SQL Haversine
+calculation was run against the existing CSVs. No Snowflake account is
+configured in this workspace, and Windows Application Control blocked the
+local dbt executable/native connector import; dbt parse/compile/build/test and
+live API/Kepler data checks are therefore still pending. See the
+[Week 3 completion report](./reports/week3_completion.md) for the audit
+checklist, exact local results, limitations, and manual completion steps.
+

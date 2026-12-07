@@ -1,0 +1,29 @@
+{
+  "name": "geopulse-kepler-dashboard",
+  "private": true,
+  "version": "1.0.0",
+  "type": "module",
+  "scripts": {
+    "dev": "vite --host 127.0.0.1",
+    "build": "vite build",
+    "preview": "vite preview --host 127.0.0.1"
+  },
+  "dependencies": {
+    "@kepler.gl/actions": "3.2.6",
+    "@kepler.gl/components": "3.2.6",
+    "@kepler.gl/processors": "3.2.6",
+    "@kepler.gl/reducers": "3.2.6",
+    "kepler.gl": "3.2.6",
+    "mapbox-gl": "^2.15.0",
+    "react": "^18.3.1",
+    "react-dom": "^18.3.1",
+    "react-redux": "^8.1.3",
+    "react-virtualized": "^9.22.6",
+    "redux": "^4.2.1",
+    "styled-components": "6.1.8"
+  },
+  "devDependencies": {
+    "@vitejs/plugin-react": "^4.3.4",
+    "vite": "^6.0.5"
+  }
+}

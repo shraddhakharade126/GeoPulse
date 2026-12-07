@@ -1,0 +1,8 @@
+SELECT
+    STORE_ID_A,
+    STORE_ID_B,
+    VISIT_DATE,
+    TIME_PERIOD
+FROM {{ ref('mart_store_overlap') }}
+GROUP BY STORE_ID_A, STORE_ID_B, VISIT_DATE, TIME_PERIOD
+HAVING COUNT(*) > 1
