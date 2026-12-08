@@ -6,6 +6,7 @@ import json
 import logging
 import os
 import re
+import threading
 from datetime import date, datetime
 from decimal import Decimal
 from typing import Any
@@ -24,6 +25,8 @@ LOGGER = logging.getLogger("geopulse.api")
 app = Flask(__name__)
 IDENTIFIER_PATTERN = re.compile(r"^[A-Z_][A-Z0-9_$]*$")
 TIME_PERIODS = {"ALL_DAY", "MORNING", "EVENING", "OTHER"}
+_connection_lock = threading.RLock()
+_snowflake_connection: Any | None = None
 
 
 class InvalidRequest(ValueError):
@@ -47,48 +50,65 @@ def _table(schema: str, table: str) -> str:
 
 
 def _connect() -> Any:
-    required = ("SNOWFLAKE_ACCOUNT", "SNOWFLAKE_USER")
-    missing = [key for key in required if not os.getenv(key, "").strip()]
-    if missing:
-        raise ApiConfigurationError(
-            "Missing server-side Snowflake settings: " + ", ".join(missing)
-        )
+    global _snowflake_connection
+    with _connection_lock:
+        if (
+            _snowflake_connection is not None
+            and not _snowflake_connection.is_closed()
+        ):
+            return _snowflake_connection
 
-    options: dict[str, Any] = {
-        "account": os.environ["SNOWFLAKE_ACCOUNT"],
-        "user": os.environ["SNOWFLAKE_USER"],
-        "authenticator": os.getenv("SNOWFLAKE_AUTHENTICATOR", "externalbrowser"),
-        "role": os.getenv("SNOWFLAKE_API_ROLE", "GEOPULSE_READ_ONLY"),
-        "warehouse": os.getenv("SNOWFLAKE_WAREHOUSE", "GEOPULSE_WH"),
-        "database": _identifier("SNOWFLAKE_DATABASE", "GEOPULSE_DB"),
-    }
-    password = os.getenv("SNOWFLAKE_PASSWORD")
-    if password:
-        options["password"] = password
-    return snowflake.connector.connect(**options)
+        _snowflake_connection = None
+        required = ("SNOWFLAKE_ACCOUNT", "SNOWFLAKE_USER")
+        missing = [key for key in required if not os.getenv(key, "").strip()]
+        if missing:
+            raise ApiConfigurationError(
+                "Missing server-side Snowflake settings: " + ", ".join(missing)
+            )
+
+        options: dict[str, Any] = {
+            "account": os.environ["SNOWFLAKE_ACCOUNT"],
+            "user": os.environ["SNOWFLAKE_USER"],
+            "authenticator": os.getenv(
+                "SNOWFLAKE_AUTHENTICATOR", "externalbrowser"
+            ),
+            "role": os.getenv("SNOWFLAKE_API_ROLE", "GEOPULSE_READ_ONLY"),
+            "warehouse": os.getenv("SNOWFLAKE_WAREHOUSE", "GEOPULSE_WH"),
+            "database": _identifier("SNOWFLAKE_DATABASE", "GEOPULSE_DB"),
+        }
+        password = os.getenv("SNOWFLAKE_PASSWORD")
+        if password:
+            options["password"] = password
+        _snowflake_connection = snowflake.connector.connect(**options)
+        return _snowflake_connection
 
 
 def _query_rows(sql: str, params: tuple[Any, ...] = ()) -> list[dict[str, Any]]:
-    connection = _connect()
-    try:
-        with connection.cursor() as cursor:
-            cursor.execute(sql, params)
-            columns = [column[0].lower() for column in cursor.description]
-            return [
-                {
-                    column: (
-                        value.isoformat()
-                        if isinstance(value, (date, datetime))
-                        else float(value)
-                        if isinstance(value, Decimal)
-                        else value
-                    )
-                    for column, value in zip(columns, row)
-                }
-                for row in cursor.fetchall()
-            ]
-    finally:
-        connection.close()
+    global _snowflake_connection
+    with _connection_lock:
+        connection = _connect()
+        try:
+            with connection.cursor() as cursor:
+                cursor.execute(sql, params)
+                columns = [column[0].lower() for column in cursor.description]
+                return [
+                    {
+                        column: (
+                            value.isoformat()
+                            if isinstance(value, (date, datetime))
+                            else float(value)
+                            if isinstance(value, Decimal)
+                            else value
+                        )
+                        for column, value in zip(columns, row)
+                    }
+                    for row in cursor.fetchall()
+                ]
+        except snowflake.connector.errors.Error:
+            LOGGER.exception("Snowflake query failed; closing the cached session")
+            connection.close()
+            _snowflake_connection = None
+            raise
 
 
 def _date_range() -> tuple[str | None, str | None]:

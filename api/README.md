@@ -20,6 +20,10 @@ authenticator, database, and password in `.env`. The default authenticator is
 by default, separately from dbt's role setting. An authorized administrator
 can run `snowflake/create_api_role.sql` after creating the dbt tables, then
 grant the role to the API service user through the account's approved process.
+The development server reuses one Snowflake connection and serializes
+warehouse queries rather than starting an SSO browser flow for every API
+request. On a Snowflake connector error it closes the cached session, reports
+the failed request, and reconnects on the next request.
 The dbt mart schema defaults to `ANALYTICS_MARTS` and may be overridden with
 `SNOWFLAKE_MARTS_SCHEMA`. Configure `FRONTEND_ORIGINS` as a
 comma-separated allowlist when hosting the frontend outside the local Vite

@@ -58,6 +58,7 @@ h1 { margin-bottom: 7px; font: 800 29px "Manrope", sans-serif; letter-spacing: -
 .hour-bar { width: min(14px, 80%); min-height: 2px; border-radius: 4px 4px 0 0; background: linear-gradient(180deg, #5fb99a, #27876d); }
 .hour-column:nth-child(2n) .hour-bar { background: linear-gradient(180deg, #8ccfb3, #4a9b7e); }
 .hour-label { position: absolute; bottom: -19px; color: #89958f; font-size: 8px; transform: translateX(-50%); left: 50%; }
+.no-data { min-height: 290px; display: grid; place-items: center; padding: 18px; color: #83918b; text-align: center; font-size: 12px; }
 .chart-caption { display: flex; justify-content: space-between; align-items: center; margin-top: 24px; color: #95a09b; font-size: 9px; }
 .chart-caption strong { color: #3a6f5e; font-size: 11px; }
 .timezone-note { margin: auto 0 0; padding-top: 16px; color: #98a39e; font-size: 9px; }

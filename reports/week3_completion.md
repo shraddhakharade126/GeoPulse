@@ -108,9 +108,10 @@ in that period.
 
 | Validation | Result |
 | --- | --- |
-| API unit tests | Passed: 10 tests, mocked Snowflake query layer. |
+| API unit tests | Passed: 11 tests, mocked Snowflake query layer. |
 | Python API syntax compilation | Passed. |
 | React production build | Passed with Vite; the Kepler bundle is large and emitted package peer/deprecation warnings. |
+| npm dependency advisory status | `npm install` reported 55 dependency advisories (2 low, 13 moderate, 34 high, 6 critical); these transitive/Kepler dependency advisories were not resolved or fully triaged. Review `npm audit` before deployment. |
 | Independent spatial/overlap SQL comparison | Passed against existing local CSVs as described above. |
 | dbt parse/compile/build/test | Not completed. Direct dbt execution was blocked by Windows Application Control rejecting the dbt executable and `cygrpc` native import. |
 | Live Snowflake API endpoints | Not tested. No Snowflake account/user settings or root `.env` were configured. |
@@ -141,3 +142,6 @@ in that period.
 6. Retry dbt validation in an environment where the installed dbt CLI and
    Snowflake connector native libraries are permitted. Do not mark the
    warehouse-backed tasks complete until those commands pass.
+7. Review and resolve the npm dependency advisories reported during install
+   before production deployment; upgrades must be checked against Kepler.gl
+   compatibility and the frontend production build.

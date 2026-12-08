@@ -372,16 +372,26 @@ function App() {
               <p>Store-hour GPS pings; overlapping catchments can match one ping to multiple stores</p>
             </div>
           </div>
-          <div className="hour-chart" role="img" aria-label="Hourly GPS ping totals from Snowflake">
-            {hourlyTotals.map((count, hour) => (
-              <div className="hour-column" key={hour} title={`${String(hour).padStart(2, "0")}:00 · ${count.toLocaleString()} pings`}>
-                <span className="hour-bar" style={{ height: `${(count / maxHourly) * 100}%` }} />
-                {hour % 4 === 0 && <span className="hour-label">{String(hour).padStart(2, "0")}</span>}
-              </div>
-            ))}
-          </div>
+          {hourly.length > 0 ? (
+            <div className="hour-chart" role="img" aria-label="Hourly GPS ping totals from Snowflake">
+              {hourlyTotals.map((count, hour) => (
+                <div className="hour-column" key={hour} title={`${String(hour).padStart(2, "0")}:00 · ${count.toLocaleString()} pings`}>
+                  <span className="hour-bar" style={{ height: `${(count / maxHourly) * 100}%` }} />
+                  {hour % 4 === 0 && <span className="hour-label">{String(hour).padStart(2, "0")}</span>}
+                </div>
+              ))}
+            </div>
+          ) : (
+            <div className="no-data" role="status">
+              {error
+                ? "Live hourly data is unavailable until the Snowflake API request succeeds."
+                : "No hourly footfall rows match these filters."}
+            </div>
+          )}
           <div className="chart-caption">
-            <span>00:00</span><strong>{hourly.reduce((sum, row) => sum + Number(row.total_gps_pings || 0), 0).toLocaleString()} pings</strong><span>23:00</span>
+            <span>00:00</span><strong>{hourly.length > 0
+              ? `${hourly.reduce((sum, row) => sum + Number(row.total_gps_pings || 0), 0).toLocaleString()} pings`
+              : "—"}</strong><span>23:00</span>
           </div>
           <p className="timezone-note">Timestamps are interpreted as Pune local time (Asia/Kolkata).</p>
         </article>

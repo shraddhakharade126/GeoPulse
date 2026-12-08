@@ -117,6 +117,9 @@ circles. The report export downloads the corresponding verified local summary.
 Open `index.html` in a browser with an internet connection to preview the map
 and dashboard. Replace the sample values and markers with verified project data
 before using the dashboard to make or communicate business decisions.
+The sidebar switches between Overview, Locations, Mobility, and Reports views.
+The selected view is reflected in the URL hash, so direct links and browser
+Back/Forward navigation work as expected.
 
 **Note:** The displayed footfall data comes from the synthetic GPS dataset. It
 is a local independent calculation, not a Snowflake or dbt production result.

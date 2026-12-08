@@ -107,3 +107,85 @@ document.querySelector("#export-button").addEventListener("click", () => {
   link.remove();
   window.setTimeout(() => URL.revokeObjectURL(reportUrl), 1000);
 });
+
+const pages = {
+  overview: {
+    label: "Overview",
+    eyebrow: "VERIFIED LOCAL CALCULATION · 15 NOVEMBER 2026",
+    method: "HAVERSINE 500 M",
+    title: "Local activity at a glance",
+    description: "Store catchment activity calculated from the local synthetic GPS dataset.",
+  },
+  locations: {
+    label: "Locations",
+    eyebrow: "STORE LOCATIONS",
+    method: "500 M CATCHMENTS",
+    title: "Store locations",
+    description: "Explore store locations and their 500-meter catchments.",
+  },
+  mobility: {
+    label: "Mobility",
+    eyebrow: "HOURLY FOOTFALL",
+    method: "PUNE LOCAL TIME",
+    title: "Mobility patterns",
+    description: "Review hourly GPS activity across the selected analysis day.",
+  },
+  reports: {
+    label: "Reports",
+    eyebrow: "LOCAL SYNTHETIC AUDIT · 15 NOVEMBER 2026",
+    method: "VERIFIED SUMMARY",
+    title: "Reports and insights",
+    description: "Review the local visitor summary and export its analysis notes.",
+  },
+};
+
+const pageLinks = [...document.querySelectorAll("[data-page-link]")];
+const pageSections = [...document.querySelectorAll("[data-pages]")];
+const primaryGrid = document.querySelector(".primary-grid");
+const pageTitle = document.querySelector("[data-page-title]");
+const pageEyebrow = document.querySelector("[data-page-eyebrow]");
+const pageMethod = document.querySelector("[data-page-method]");
+const pageDescription = document.querySelector("[data-page-description]");
+
+function showCurrentPage() {
+  const requestedPage = window.location.hash.slice(1).toLowerCase();
+  const page = Object.prototype.hasOwnProperty.call(pages, requestedPage)
+    ? requestedPage
+    : "overview";
+  const content = pages[page];
+
+  pageLinks.forEach((link) => {
+    const active = link.dataset.pageLink === page;
+    link.classList.toggle("active", active);
+    if (active) {
+      link.setAttribute("aria-current", "page");
+    } else {
+      link.removeAttribute("aria-current");
+    }
+  });
+
+  pageSections.forEach((section) => {
+    section.hidden = !section.dataset.pages.split(/\s+/).includes(page);
+  });
+
+  primaryGrid.classList.toggle("single-panel", page !== "overview");
+  pageTitle.textContent = content.title;
+  pageEyebrow.textContent = content.eyebrow;
+  pageMethod.textContent = content.method;
+  pageDescription.textContent = content.description;
+  document.querySelector(".breadcrumb strong").textContent = content.label;
+  document.title = `GeoPulse — ${content.label}`;
+
+  if (page !== "locations" && mapPanel.classList.contains("is-expanded")) {
+    mapPanel.classList.remove("is-expanded");
+    mapExpandButton.setAttribute("aria-expanded", "false");
+    mapExpandButton.setAttribute("aria-label", "Expand activity map");
+  }
+
+  if (activityMap && (page === "overview" || page === "locations")) {
+    window.requestAnimationFrame(() => activityMap.invalidateSize());
+  }
+}
+
+window.addEventListener("hashchange", showCurrentPage);
+showCurrentPage();

@@ -1,8 +1,9 @@
 import json
+import os
 import unittest
 from unittest.mock import patch
 
-from api.app import ApiConfigurationError, app
+from api.app import ApiConfigurationError, _connect, app
 
 
 class GeoPulseApiTests(unittest.TestCase):
@@ -47,6 +48,22 @@ class GeoPulseApiTests(unittest.TestCase):
         self.assertEqual(response.status_code, 503)
         self.assertIn("SNOWFLAKE_ACCOUNT", response.get_json()["error"])
         self.assertNotIn("password", response.get_json()["error"].lower())
+
+    @patch.dict(
+        os.environ,
+        {"SNOWFLAKE_ACCOUNT": "test-account", "SNOWFLAKE_USER": "test-user"},
+    )
+    @patch("api.app.snowflake.connector.connect")
+    def test_snowflake_session_is_reused_between_requests(self, connect):
+        connection = connect.return_value
+        connection.is_closed.return_value = False
+
+        with patch("api.app._snowflake_connection", None):
+            first = _connect()
+            second = _connect()
+
+        self.assertIs(first, second)
+        connect.assert_called_once()
 
     @patch("api.app._query_rows", return_value=[])
     def test_hourly_endpoint_applies_validated_filters(self, query_rows):
