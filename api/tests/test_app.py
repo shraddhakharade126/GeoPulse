@@ -130,6 +130,57 @@ class GeoPulseApiTests(unittest.TestCase):
         self.assertEqual(body["features"][0]["properties"]["store_id"], "STORE001")
         self.assertEqual(body["metadata"]["radius_meters"], 500)
 
+    @patch("api.app._query_rows", return_value=[{
+        "store_id_a": "STORE001",
+        "store_name_a": "Store A",
+        "store_id_b": "STORE002",
+        "store_name_b": "Store B",
+        "visit_date": "2026-11-15",
+        "time_period": "ALL_DAY",
+        "unique_visitors_a": 100,
+        "unique_visitors_b": 80,
+        "overlapping_visitors": 25,
+        "overlap_percent_a": 25.0,
+        "overlap_percent_b": 31.25,
+        "jaccard_similarity": 0.1613,
+    }])
+    def test_cannibalization_alias_returns_overlap_rows(self, query_rows):
+        response = self.client.get(
+            "/api/cannibalization?start_date=2026-11-15"
+            "&end_date=2026-11-15&store_id=STORE001&time_period=ALL_DAY"
+        )
+
+        self.assertEqual(response.status_code, 200)
+        body = response.get_json()
+        self.assertEqual(body["data"][0]["overlap_percent_a"], 25.0)
+        self.assertIn("not evidence", body["interpretation"])
+
+    @patch("api.app.os.path.isfile", return_value=False)
+    def test_hexagons_reports_missing_processed_artifact(self, isfile):
+        response = self.client.get("/api/hexagons")
+
+        self.assertEqual(response.status_code, 503)
+        self.assertIn("aggregate_h3_traffic.py", response.get_json()["error"])
+
+    def test_hexagons_rejects_invalid_hour(self):
+        response = self.client.get("/api/hexagons?hour=24")
+
+        self.assertEqual(response.status_code, 400)
+        self.assertIn("0 to 23", response.get_json()["error"])
+
+    def test_hexagons_reads_processed_geojson(self):
+        response = self.client.get(
+            "/api/hexagons?date=2026-11-15&hour=18&store_id=STORE001"
+        )
+
+        self.assertEqual(response.status_code, 200)
+        body = response.get_json()
+        self.assertEqual(body["type"], "FeatureCollection")
+        for feature in body["features"]:
+            self.assertEqual(feature["properties"]["visit_date"], "2026-11-15")
+            self.assertEqual(feature["properties"]["hour"], 18)
+            self.assertEqual(feature["properties"]["store_id"], "STORE001")
+
     @patch("api.app._query_rows")
     def test_window_summary_rejects_daily_filters(self, query_rows):
         response = self.client.get(

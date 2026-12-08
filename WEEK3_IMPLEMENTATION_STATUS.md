@@ -184,3 +184,51 @@ into successful results in this audit.
 3. Produce a final Week 3 report containing live Snowflake counts, dbt test
    counts, Sedona join counts, API smoke-test results, and dashboard verification.
 
+## Implementation update: 2026-12-08
+
+### Completed code changes
+
+| Module | Result | Verification |
+|---|---|---|
+| Cannibalization dbt models | Existing `mart_store_unique_visitors`, `mart_multi_store_visitors`, `mart_store_overlap`, and `mart_cannibalization_summary` models were preserved and reused. The directional overlap denominator now explicitly coalesces missing visitor counts to zero. | Two additional dbt singular tests were added for overlap bounds and valid analysis windows. Warehouse execution remains blocked by missing `.env`. |
+| Independent overlap validation | Added `scripts/validate_overlap_analysis.py` using Haversine matching and pandas deduplication. | Executed successfully: 62,781 matched GPS/store rows were independently checked. This is synthetic local evidence, not a dbt/Snowflake result. |
+| Flask API | Existing API was preserved. Added `/api/cannibalization` and `/api/hexagons`; `/api/overlap/summary` remains available. | 15 API unit tests pass with mocked or local H3 data. |
+| H3 aggregation | Added resolution 8 H3 aggregation and a Windows-compatible Node/h3-js implementation at `frontend/scripts/aggregate_h3_traffic.cjs`. A Python h3-py implementation is also present for standard Linux/WSL environments. | Node aggregation executed successfully and produced 935 hourly H3 store features from the existing synthetic GPS CSV. Live `/api/hexagons` returned HTTP 200 for a date/hour/store-filtered request. |
+| Kepler frontend | Existing React/Kepler application was preserved. Added H3 GeoJSON dataset support, H3 legend, and a 24-hour timeline slider. | Vite production build passed. The frontend development server returned HTTP 200. A live Mapbox/Snowflake browser check remains blocked by missing Mapbox and warehouse configuration. |
+| Airflow | Added `dags/geopulse_pipeline_dag.py`, `requirements-airflow.txt`, and `AIRFLOW.md`. | DAG syntax compilation passed. Apache Airflow is not installed, so actual task execution was not claimed. |
+| Documentation | Updated API documentation and this status file. | Run and configuration commands are documented without credentials or API keys. |
+
+### Executed results
+
+- Local source validation: passed.
+- Independent overlap validation: passed, 62,781 matched GPS/store rows.
+- H3 aggregation: passed, 935 hourly H3 features.
+- API unit tests: 15 passed.
+- H3 API live process check: HTTP 200 with filtered GeoJSON.
+- Snowflake API live process check: HTTP 503 with
+  `Missing server-side Snowflake settings: SNOWFLAKE_ACCOUNT, SNOWFLAKE_USER`.
+- Vite frontend server: HTTP 200.
+- Frontend production build: passed.
+- Python syntax/compile check: passed for API, scripts, and DAG source.
+- dbt parse: blocked by the Windows dbt executable.
+- dbt debug/compile/build/test: not executed successfully because
+  `SNOWFLAKE_ACCOUNT` and `SNOWFLAKE_USER` are missing.
+- Live dbt/warehouse/Snowflake API results: not verified.
+- Live Kepler map: not verified because Mapbox and live Snowflake data are missing.
+
+### Exact remaining Snowflake configuration
+
+1. Copy `.env.example` to the ignored root `.env`.
+2. Set authorized `SNOWFLAKE_ACCOUNT` and `SNOWFLAKE_USER`.
+3. Set `SNOWFLAKE_AUTHENTICATOR`, `SNOWFLAKE_ROLE`,
+   `SNOWFLAKE_WAREHOUSE`, `SNOWFLAKE_DATABASE`, `SNOWFLAKE_SCHEMA`,
+   `DBT_SCHEMA`, and `SNOWFLAKE_MARTS_SCHEMA` as required.
+4. Run `scripts/load_to_snowflake.py`.
+5. Run dbt debug, compile, build, and test.
+6. Configure `GEOPULSE_READ_ONLY` and grant it to the approved API user.
+7. Add a public Mapbox token to the ignored `frontend/.env` if basemap rendering
+   is required.
+
+Do not place Snowflake credentials or Mapbox tokens in frontend source or
+commit `.env` files.
+

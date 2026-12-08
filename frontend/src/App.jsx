@@ -13,7 +13,12 @@ const TIME_PERIODS = [
   ["EVENING", "Evening · 17:00–20:59"],
   ["OTHER", "Other hours"],
 ];
-const DATASET_IDS = ["store-locations", "store-catchments", "hourly-footfall"];
+const DATASET_IDS = [
+  "store-locations",
+  "store-catchments",
+  "hourly-footfall",
+  "h3-hourly-traffic",
+];
 
 async function getJson(path) {
   const response = await fetch(`${API_BASE}${path}`);
@@ -48,7 +53,7 @@ function formatPercent(value) {
   return value == null ? "—" : `${Number(value).toFixed(1)}%`;
 }
 
-function asFeatureCollection(stores, catchments, hourly, storeId) {
+function asFeatureCollection(stores, catchments, hourly, hexagons, storeId) {
   const visibleStores = stores.filter((store) => !storeId || store.store_id === storeId);
   const visibleCatchments = catchments.features.filter(
     (feature) => !storeId || feature.properties.store_id === storeId,
@@ -79,6 +84,7 @@ function asFeatureCollection(stores, catchments, hourly, storeId) {
       total_gps_pings: Number(row.total_gps_pings),
     },
   }));
+  const h3Features = hexagons?.features || [];
   return [
     {
       id: DATASET_IDS[0],
@@ -94,6 +100,11 @@ function asFeatureCollection(stores, catchments, hourly, storeId) {
       id: DATASET_IDS[2],
       label: "Hourly store footfall",
       features: footfallFeatures,
+    },
+    {
+      id: DATASET_IDS[3],
+      label: "Hourly H3 traffic",
+      features: h3Features,
     },
   ];
 }
@@ -111,6 +122,8 @@ function App() {
   const [hourly, setHourly] = useState([]);
   const [visitors, setVisitors] = useState([]);
   const [overlaps, setOverlaps] = useState([]);
+  const [hexagons, setHexagons] = useState(null);
+  const [selectedHour, setSelectedHour] = useState(0);
   const [loading, setLoading] = useState(true);
   const [filterLoading, setFilterLoading] = useState(false);
   const [error, setError] = useState("");
@@ -151,25 +164,32 @@ function App() {
     };
   }, []);
 
-  const loadFilteredData = useCallback(async (nextFilters, storeList, catchments) => {
+  const loadFilteredData = useCallback(async (nextFilters, storeList, catchments, hour = selectedHour) => {
     setFilterLoading(true);
     setError("");
     try {
       const params = queryString(nextFilters);
-      const [hourlyResponse, visitorResponse, overlapResponse] = await Promise.all([
+      const h3Params = new URLSearchParams();
+      if (nextFilters.startDate) h3Params.set("date", nextFilters.startDate);
+      if (nextFilters.storeId) h3Params.set("store_id", nextFilters.storeId);
+      h3Params.set("hour", String(hour));
+      const [hourlyResponse, visitorResponse, overlapResponse, h3Response] = await Promise.all([
         getJson(`/api/footfall/hourly?${params}`),
         getJson(`/api/visitors/unique?${params}`),
-        getJson(`/api/overlap?${params}`),
+        getJson(`/api/cannibalization?${params}`),
+        getJson(`/api/hexagons?${h3Params.toString()}`),
       ]);
       setHourly(hourlyResponse.data);
       setVisitors(visitorResponse.data);
       setOverlaps(overlapResponse.data);
+      setHexagons(h3Response);
       for (const id of DATASET_IDS) dispatch(removeDataset(id));
 
       const datasets = asFeatureCollection(
         storeList,
         catchments,
         hourlyResponse.data,
+        h3Response,
         nextFilters.storeId,
       )
         .filter((dataset) => dataset.features.length > 0)
@@ -361,7 +381,28 @@ function App() {
             <span><i className="legend-store" /> Stores</span>
             <span><i className="legend-catchment" /> 500 m catchments</span>
             <span><i className="legend-footfall" /> Hourly footfall</span>
+            <span><i className="legend-h3" /> H3 traffic</span>
             <span className="legend-note">Use Kepler’s layer panel to toggle layers and legends.</span>
+          </div>
+          <div className="timeline">
+            <div className="timeline-heading">
+              <label htmlFor="hour-slider">24-hour traffic timeline</label>
+              <strong>{String(selectedHour).padStart(2, "0")}:00</strong>
+            </div>
+            <input
+              id="hour-slider"
+              type="range"
+              min="0"
+              max="23"
+              step="1"
+              value={selectedHour}
+              onChange={(event) => {
+                const hour = Number(event.target.value);
+                setSelectedHour(hour);
+                if (catchments) loadFilteredData(filters, stores, catchments, hour);
+              }}
+              disabled={loading || filterLoading}
+            />
           </div>
         </article>
 

@@ -325,6 +325,12 @@ def store_overlap() -> Any:
     )
 
 
+@app.get("/api/cannibalization")
+def cannibalization() -> Any:
+    """Return the configured daily pairwise overlap under the public API name."""
+    return store_overlap()
+
+
 @app.get("/api/overlap/summary")
 def cannibalization_summary() -> Any:
     table = _table(
@@ -346,6 +352,69 @@ def cannibalization_summary() -> Any:
         {
             "data": rows,
             "interpretation": "Visitor overlap is not evidence of sales cannibalization.",
+            "timezone": "Asia/Kolkata",
+        }
+    )
+
+
+@app.get("/api/hexagons")
+def hexagons() -> Any:
+    """Return processed H3 GeoJSON generated from the existing GPS/ store data."""
+    hexagon_path = os.path.join(ROOT, "output", "h3", "h3_hourly_traffic.geojson")
+    date_value = request.args.get("date", "").strip()
+    hour_value = request.args.get("hour", "").strip()
+    store_id = request.args.get("store_id", "").strip()
+    if date_value:
+        if not re.fullmatch(r"\d{4}-\d{2}-\d{2}", date_value):
+            raise InvalidRequest("date must use YYYY-MM-DD format.")
+        try:
+            date.fromisoformat(date_value)
+        except ValueError as exc:
+            raise InvalidRequest("date must use YYYY-MM-DD format.") from exc
+    if hour_value:
+        if not re.fullmatch(r"\d{1,2}", hour_value):
+            raise InvalidRequest("hour must be an integer from 0 to 23.")
+        hour = int(hour_value)
+        if hour < 0 or hour > 23:
+            raise InvalidRequest("hour must be an integer from 0 to 23.")
+    if store_id and (
+        len(store_id) > 20 or not re.fullmatch(r"[A-Za-z0-9_-]+", store_id)
+    ):
+        raise InvalidRequest("store_id contains invalid characters.")
+    if not os.path.isfile(hexagon_path):
+        raise ApiConfigurationError(
+            "Processed H3 traffic data is missing. Run "
+            "scripts/aggregate_h3_traffic.py or "
+            "node scripts/aggregate_h3_traffic.js."
+        )
+
+    try:
+        with open(hexagon_path, "r", encoding="utf-8") as source:
+            feature_collection = json.load(source)
+    except (OSError, json.JSONDecodeError) as exc:
+        LOGGER.exception("Could not read processed H3 GeoJSON")
+        raise RuntimeError("The processed H3 data is unavailable.") from exc
+
+    features = feature_collection.get("features", [])
+    filtered = []
+    for feature in features:
+        properties = feature.get("properties", {})
+        if date_value and properties.get("visit_date") != date_value:
+            continue
+        if hour_value and int(properties.get("hour", -1)) != int(hour_value):
+            continue
+        if store_id and properties.get("store_id") != store_id.upper():
+            continue
+        filtered.append(feature)
+
+    return jsonify(
+        {
+            "type": "FeatureCollection",
+            "features": filtered,
+            "metadata": {
+                **feature_collection.get("metadata", {}),
+                "filtered_feature_count": len(filtered),
+            },
             "timezone": "Asia/Kolkata",
         }
     )

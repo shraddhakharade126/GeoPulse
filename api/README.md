@@ -42,6 +42,11 @@ development origin.
 - `GET /api/overlap` — daily pairwise overlap; accepts the same filters.
 - `GET /api/overlap/summary` — analysis-window pair summary from
   `MART_CANNIBALIZATION_SUMMARY`, including its inclusive start/end dates.
+- `GET /api/cannibalization` — public-name alias for the filtered daily
+  pairwise overlap endpoint.
+- `GET /api/hexagons` — processed H3 GeoJSON with optional `date`, `hour`
+  (`0`-`23`), and `store_id` filters. H3 resolution 8 aggregates use the
+  existing GPS CSV and 500-meter store matching.
 
 The optional `store_id` and `time_period` query filters are validated and SQL
 values are parameterized. Server errors are logged locally and returned without

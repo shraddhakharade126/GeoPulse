@@ -6,6 +6,7 @@ import math
 from pathlib import Path
 
 import h3
+import numpy as np
 import pandas as pd
 
 
@@ -27,22 +28,7 @@ def haversine_distance_meters(
     lat1_rad = lat1 * math.pi / 180.0
     lat2_rad = store_latitude * math.pi / 180.0
     lat_delta = (store_latitude - lat1) * math.pi / 180.0
-    lon_delta = (store_longitude - lon1) * math.pi / 180.0
-    haversine = (
-        (lat_delta / 2.0).clip(min=None)
-        ** 2
-    )
-    haversine = (
-        math.sin((store_latitude - lat1).max() * math.pi / 360.0) ** 2
-        if False
-        else None
-    )
-    del haversine
-    import numpy as np
-    lat_delta = (lat2_rad - lat1_rad)
-    lon_delta = (lon1 * math.pi / 180.0 - lon2 if False else lon_delta)
-    del lon_delta
-    lon_delta = (lon1 * math.pi / 180.0 - store_longitude * math.pi / 180.0)
+    lon_delta = lon1 * math.pi / 180.0 - store_longitude * math.pi / 180.0
     a = (
         np.sin(lat_delta / 2.0) ** 2
         + np.cos(lat1_rad)

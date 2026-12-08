@@ -61,7 +61,7 @@ def calculate_overlap(matches: pd.DataFrame) -> dict:
     matches["TimePeriod"] = matches["Hour"].map(period_for_hour)
 
     periods = ["ALL_DAY", "MORNING", "EVENING", "OTHER"]
-    rows = []
+    all_pair_rows = []
     for period in periods:
         if period == "ALL_DAY":
             scoped = matches.groupby(
@@ -76,21 +76,10 @@ def calculate_overlap(matches: pd.DataFrame) -> dict:
             ).size()
             scoped = scoped.drop(columns="size")
 
-        unique_by_store = (
-            scoped.groupby(["StoreID", "StoreName", "VisitDate"], as_index=False)
-            .agg(UniqueVisitors=("DeviceID", "nunique"))
-        )
         pair_rows = []
         store_ids = sorted(scoped["StoreID"].unique())
         for index, store_a in enumerate(store_ids):
             for store_b in store_ids[index + 1 :]:
-                store_a_devices = set(
-                    scoped.loc[scoped["StoreID"] == store_a, "DeviceID"]
-                )
-                store_b_devices = set(
-                    scoped.loc[scoped["StoreID"] == store_b, "DeviceID"]
-                )
-                shared = store_a_devices & store_b_devices
                 for date in sorted(scoped["VisitDate"].unique()):
                     date_a = set(
                         scoped.loc[
@@ -128,15 +117,14 @@ def calculate_overlap(matches: pd.DataFrame) -> dict:
                             ),
                         }
                     )
-
-        del shared
+        all_pair_rows.extend(pair_rows)
     return {
         "status": "local_independent_calculation_only",
         "calculated_at_utc": datetime.now(timezone.utc).isoformat(),
         "gps_rows": int(len(matches)),
         "matched_store_rows": int(len(matches)),
-        "pair_period_rows": int(len(pair_rows)),
-        "pair_rows": pair_rows,
+        "pair_period_rows": int(len(all_pair_rows)),
+        "pair_rows": all_pair_rows,
     }
 
 
