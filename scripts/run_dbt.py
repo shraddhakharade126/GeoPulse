@@ -11,7 +11,9 @@ from dotenv import load_dotenv
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 DBT_PROJECT = PROJECT_ROOT / "dbt"
-LOCAL_DBT = PROJECT_ROOT / ".venv" / "Scripts" / "dbt.exe"
+LOCAL_DBT = Path(sys.executable).with_name(
+    "dbt.exe" if os.name == "nt" else "dbt"
+)
 COMMANDS = ("debug", "parse", "compile", "test", "build")
 
 
@@ -48,8 +50,9 @@ def main() -> None:
 
     if not LOCAL_DBT.is_file():
         raise FileNotFoundError(
-            "The project-local dbt CLI was not found. Install requirements.txt "
-            "in the project .venv."
+            "The dbt CLI beside the selected Python interpreter was not found. "
+            "Install requirements.txt in the GeoPulse project environment and "
+            "set GEOPULSE_PYTHON_EXECUTABLE to that environment's Python."
         )
 
     result = subprocess.run(

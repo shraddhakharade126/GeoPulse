@@ -2,11 +2,11 @@
 
 import os
 import shlex
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 from airflow import DAG
 from airflow.operators.bash import BashOperator
-from airflow.utils.dates import days_ago
 
 
 PROJECT_ROOT = Path(
@@ -14,7 +14,7 @@ PROJECT_ROOT = Path(
 )
 PYTHON = os.getenv(
     "GEOPULSE_PYTHON_EXECUTABLE",
-    str(PROJECT_ROOT / ".venv" / "Scripts" / "python.exe"),
+    str(PROJECT_ROOT / ".venv-geopulse" / "bin" / "python"),
 )
 
 
@@ -25,18 +25,21 @@ def command(*arguments: str) -> str:
 
 with DAG(
     dag_id="geopulse_daily_pipeline",
-    description="Validate, spatially process, transform, aggregate H3, and quality-check GeoPulse data",
-    schedule_interval="30 2 * * *",
-    start_date=days_ago(1),
+    description=(
+        "Validate existing data, run Sedona spatial processing, build dbt "
+        "analytics and cannibalization models, and check quality"
+    ),
+    schedule="30 2 * * *",
+    start_date=datetime(2026, 1, 1, tzinfo=timezone.utc),
     catchup=False,
     max_active_runs=1,
-    tags=["geopulse", "snowflake", "dbt", "sedona", "h3"],
+    tags=["geopulse", "snowflake", "dbt", "sedona"],
     default_args={
         "owner": "geopulse",
         "depends_on_past": False,
         "retries": 2,
         "retry_exponential_backoff": True,
-        "retry_delay": 300,
+        "retry_delay": timedelta(minutes=5),
     },
 ) as dag:
     validate_sources = BashOperator(
@@ -63,15 +66,31 @@ with DAG(
         cwd=str(PROJECT_ROOT),
         env=os.environ.copy(),
     )
-    dbt_build = BashOperator(
-        task_id="build_dbt_models",
-        bash_command=command("scripts/run_dbt.py", "build"),
-        cwd=str(PROJECT_ROOT),
-        env=os.environ.copy(),
-    )
     h3_aggregate = BashOperator(
         task_id="aggregate_h3_traffic",
         bash_command=command("scripts/aggregate_h3_traffic.py"),
+        cwd=str(PROJECT_ROOT),
+        env=os.environ.copy(),
+    )
+    dbt_build = BashOperator(
+        task_id="build_dbt_models",
+        bash_command=command(
+            "scripts/run_dbt.py",
+            "build",
+            "--exclude",
+            "mart_cannibalization_summary",
+        ),
+        cwd=str(PROJECT_ROOT),
+        env=os.environ.copy(),
+    )
+    cannibalization = BashOperator(
+        task_id="run_cannibalization_analysis",
+        bash_command=command(
+            "scripts/run_dbt.py",
+            "build",
+            "--select",
+            "mart_cannibalization_summary",
+        ),
         cwd=str(PROJECT_ROOT),
         env=os.environ.copy(),
     )
@@ -91,7 +110,8 @@ with DAG(
         >> prepare_sedona
         >> create_catchments
         >> spatial_join
-        >> dbt_build
         >> h3_aggregate
+        >> dbt_build
+        >> cannibalization
         >> quality_checks
     )

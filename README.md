@@ -503,3 +503,22 @@ live API/Kepler data checks are therefore still pending. See the
 [Week 3 completion report](./reports/week3_completion.md) for the audit
 checklist, exact local results, limitations, and manual completion steps.
 
+## Week 4 Day 1: Apache Airflow orchestration
+
+The existing Airflow DAG is `geopulse_daily_pipeline` in
+[`dags/geopulse_pipeline_dag.py`](./dags/geopulse_pipeline_dag.py). It runs
+daily at 02:30 UTC and reuses the project CSV validator, PySpark/Sedona
+preparation, 500-meter catchments, spatial join, H3 aggregation, dbt models,
+cannibalization summary, and quality checks. It does not regenerate the GPS
+CSV files or load source data into Snowflake. Derived outputs are rewritten
+by their existing scripts; raw source CSVs are not written.
+
+Airflow requires Linux/WSL2 and is kept out of the main project dependency
+set. Install and start it, configure the Linux Python executable and
+Snowflake environment variables, and monitor task runs using the steps in
+[`AIRFLOW.md`](./AIRFLOW.md). Before a full run, provision/populate the
+Snowflake raw tables and confirm the configured Snowflake identity can build
+the dbt target schemas. Airflow is not installed and Snowflake connectivity
+has not been verified in this Windows workspace; the full DAG has not been
+executed here.
+
