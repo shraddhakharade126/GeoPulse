@@ -510,15 +510,17 @@ The existing Airflow DAG is `geopulse_daily_pipeline` in
 daily at 02:30 UTC and reuses the project CSV validator, PySpark/Sedona
 preparation, 500-meter catchments, spatial join, H3 aggregation, dbt models,
 cannibalization summary, and quality checks. It does not regenerate the GPS
-CSV files or load source data into Snowflake. Derived outputs are rewritten
-by their existing scripts; raw source CSVs are not written.
+CSV files. After local processing, it refreshes Snowflake raw tables by calling
+the existing idempotent CSV loader, then builds dbt models. Derived outputs are
+rewritten by their existing scripts; raw source CSVs are not written.
 
 Airflow requires Linux/WSL2 and is kept out of the main project dependency
 set. Install and start it, configure the Linux Python executable and
-Snowflake environment variables, and monitor task runs using the steps in
-[`AIRFLOW.md`](./AIRFLOW.md). Before a full run, provision/populate the
-Snowflake raw tables and confirm the configured Snowflake identity can build
-the dbt target schemas. Airflow is not installed and Snowflake connectivity
-has not been verified in this Windows workspace; the full DAG has not been
-executed here.
+Snowflake environment variables, provision the Snowflake stage/file format and
+schemas, and confirm the configured identity is authorized to refresh raw data
+and build the dbt target schemas. Follow the run/monitor instructions in
+[`AIRFLOW.md`](./AIRFLOW.md). Airflow is not installed and Snowflake
+connectivity has not been verified in this Windows workspace; the full DAG has
+not been executed here. See the [Week 4 Day 2 execution report](./reports/week4_day2_completion.md)
+for the checks that passed, exact blockers, and remaining run steps.
 

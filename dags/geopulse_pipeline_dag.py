@@ -7,6 +7,7 @@ from pathlib import Path
 
 from airflow import DAG
 from airflow.operators.bash import BashOperator
+from airflow.utils.trigger_rule import TriggerRule
 
 
 PROJECT_ROOT = Path(
@@ -23,11 +24,28 @@ def command(*arguments: str) -> str:
     return " ".join([shlex.quote(PYTHON), *quoted])
 
 
+def script_task(
+    task_id: str,
+    timeout: timedelta,
+    *arguments: str,
+) -> BashOperator:
+    """Run one existing project script with streamed logs and strict failure."""
+    return BashOperator(
+        task_id=task_id,
+        bash_command=f"set -euo pipefail\n{command(*arguments)}",
+        cwd=str(PROJECT_ROOT),
+        env={**os.environ, "PYTHONUNBUFFERED": "1"},
+        execution_timeout=timeout,
+        do_xcom_push=False,
+        trigger_rule=TriggerRule.ALL_SUCCESS,
+    )
+
+
 with DAG(
     dag_id="geopulse_daily_pipeline",
     description=(
-        "Validate existing data, run Sedona spatial processing, build dbt "
-        "analytics and cannibalization models, and check quality"
+        "Validate existing data, process GPS and spatial outputs, refresh "
+        "Snowflake, build dbt analytics, and check quality"
     ),
     schedule="30 2 * * *",
     start_date=datetime(2026, 1, 1, tzinfo=timezone.utc),
@@ -37,80 +55,82 @@ with DAG(
     default_args={
         "owner": "geopulse",
         "depends_on_past": False,
+        "email_on_failure": False,
+        "email_on_retry": False,
         "retries": 2,
         "retry_exponential_backoff": True,
         "retry_delay": timedelta(minutes=5),
     },
 ) as dag:
-    validate_sources = BashOperator(
-        task_id="validate_existing_sources",
-        bash_command=command("scripts/load_to_snowflake.py", "--validate-only"),
-        cwd=str(PROJECT_ROOT),
-        env=os.environ.copy(),
+    validate_sources = script_task(
+        "validate_existing_sources",
+        timedelta(minutes=20),
+        "scripts/load_to_snowflake.py",
+        "--validate-only",
     )
-    prepare_sedona = BashOperator(
-        task_id="prepare_sedona_data",
-        bash_command=command("scripts/prepare_spatial_data.py"),
-        cwd=str(PROJECT_ROOT),
-        env=os.environ.copy(),
+    process_gps = script_task(
+        "aggregate_h3_traffic",
+        timedelta(minutes=30),
+        "scripts/aggregate_h3_traffic.py",
     )
-    create_catchments = BashOperator(
-        task_id="create_store_catchments",
-        bash_command=command("scripts/create_store_catchments.py"),
-        cwd=str(PROJECT_ROOT),
-        env=os.environ.copy(),
+    prepare_sedona = script_task(
+        "prepare_sedona_data",
+        timedelta(hours=2),
+        "scripts/prepare_spatial_data.py",
     )
-    spatial_join = BashOperator(
-        task_id="join_gps_to_stores",
-        bash_command=command("scripts/join_gps_to_stores.py"),
-        cwd=str(PROJECT_ROOT),
-        env=os.environ.copy(),
+    create_catchments = script_task(
+        "create_store_catchments",
+        timedelta(minutes=90),
+        "scripts/create_store_catchments.py",
     )
-    h3_aggregate = BashOperator(
-        task_id="aggregate_h3_traffic",
-        bash_command=command("scripts/aggregate_h3_traffic.py"),
-        cwd=str(PROJECT_ROOT),
-        env=os.environ.copy(),
+    spatial_join = script_task(
+        "join_gps_to_stores",
+        timedelta(hours=2),
+        "scripts/join_gps_to_stores.py",
     )
-    dbt_build = BashOperator(
-        task_id="build_dbt_models",
-        bash_command=command(
-            "scripts/run_dbt.py",
-            "build",
-            "--exclude",
-            "mart_cannibalization_summary",
-        ),
-        cwd=str(PROJECT_ROOT),
-        env=os.environ.copy(),
+    load_snowflake = script_task(
+        "load_snowflake_sources",
+        timedelta(minutes=60),
+        "scripts/load_to_snowflake.py",
     )
-    cannibalization = BashOperator(
-        task_id="run_cannibalization_analysis",
-        bash_command=command(
-            "scripts/run_dbt.py",
-            "build",
-            "--select",
-            "mart_cannibalization_summary",
-        ),
-        cwd=str(PROJECT_ROOT),
-        env=os.environ.copy(),
+    dbt_build = script_task(
+        "build_dbt_models",
+        timedelta(hours=2),
+        "scripts/run_dbt.py",
+        "build",
+        "--exclude",
+        "mart_cannibalization_summary",
+    )
+    cannibalization = script_task(
+        "run_cannibalization_analysis",
+        timedelta(minutes=90),
+        "scripts/run_dbt.py",
+        "build",
+        "--select",
+        "mart_cannibalization_summary",
     )
     quality_checks = BashOperator(
         task_id="run_data_quality_checks",
         bash_command=(
-            command("scripts/validate_hourly_footfall.py")
+            "set -euo pipefail\n"
+            + command("scripts/validate_hourly_footfall.py")
             + " && "
             + command("scripts/validate_overlap_analysis.py")
         ),
         cwd=str(PROJECT_ROOT),
-        env=os.environ.copy(),
+        env={**os.environ, "PYTHONUNBUFFERED": "1"},
+        execution_timeout=timedelta(minutes=45),
+        do_xcom_push=False,
+        trigger_rule=TriggerRule.ALL_SUCCESS,
     )
 
     (
         validate_sources
+        >> process_gps
         >> prepare_sedona
         >> create_catchments
         >> spatial_join
-        >> h3_aggregate
+        >> load_snowflake
         >> dbt_build
         >> cannibalization
         >> quality_checks

@@ -10,35 +10,44 @@ environment used by the Spark/Sedona and dbt tasks.
 
 The DAG is `geopulse_daily_pipeline`, scheduled daily at **02:30 UTC**
 (08:00 Asia/Kolkata). It disables catch-up and allows one active run at a time.
-All tasks are sequential:
+All tasks are sequential and use Airflow's `all_success` trigger rule, so a
+failed or timed-out task blocks every downstream task:
 
 1. `validate_existing_sources` runs `scripts/load_to_snowflake.py
    --validate-only`; it validates the existing CSVs and does not connect to
    Snowflake or load data.
-2. `prepare_sedona_data` runs `scripts/prepare_spatial_data.py`.
-3. `create_store_catchments` runs `scripts/create_store_catchments.py` to
+2. `aggregate_h3_traffic` processes the existing GPS CSV into the H3 outputs
+   using `scripts/aggregate_h3_traffic.py`. It does not generate GPS data.
+3. `prepare_sedona_data` runs `scripts/prepare_spatial_data.py`.
+4. `create_store_catchments` runs `scripts/create_store_catchments.py` to
    build and validate the existing 500-meter catchments.
-4. `join_gps_to_stores` runs `scripts/join_gps_to_stores.py`.
-5. `aggregate_h3_traffic` runs the existing local H3 aggregation.
-6. `build_dbt_models` runs `dbt build` for the dbt project except the dedicated
+5. `join_gps_to_stores` runs `scripts/join_gps_to_stores.py`.
+6. `load_snowflake_sources` runs `scripts/load_to_snowflake.py` to refresh
+   Snowflake raw tables from the existing validated CSVs. The script stages
+   each file and uses keyed `MERGE` operations; it does not append duplicate
+   GPS rows or modify the local source files.
+7. `build_dbt_models` runs `dbt build` for the dbt project except the dedicated
    cannibalization summary model.
-7. `run_cannibalization_analysis` builds `mart_cannibalization_summary` and its
+8. `run_cannibalization_analysis` builds `mart_cannibalization_summary` and its
    selected dbt tests.
-8. `run_data_quality_checks` runs the hourly-footfall warehouse comparison and
+9. `run_data_quality_checks` runs the hourly-footfall warehouse comparison and
    independent local overlap validation. dbt model/schema tests also run during
    the preceding build tasks.
 
 Tasks retry twice, with a five-minute initial delay and exponential backoff.
-Command failures propagate to Airflow as task failures; task output is in the
-Airflow task logs. `catchup=False` means missed historical schedule dates are
-not automatically backfilled.
+Execution timeouts range from 20 minutes for source validation to two hours
+for Spark/Sedona and the general dbt build. Commands run with strict Bash
+failure handling and unbuffered Python output; stdout/stderr and the failure
+status are recorded in the Airflow task logs. `catchup=False` means missed
+historical schedule dates are not automatically backfilled.
 
-The DAG never runs `generate_gps_data.py` and never loads data into Snowflake.
-It only replaces its derived local outputs (`output/day2`, `output/day3`,
-`output/h3`, and `outputs`). Existing source CSVs are read only. Before
-running dbt, provision and populate the Snowflake raw tables using the existing
-approved Snowflake setup process. dbt then rebuilds its configured analytics
-models; confirm the target schema/role is authorized for those writes.
+The DAG never runs `generate_gps_data.py`. It only replaces its derived local
+outputs (`output/day2`, `output/day3`, `output/h3`, and `outputs`); existing
+source CSVs are read only. The Snowflake task refreshes the existing raw tables
+from these CSVs, so ensure the target database, schema, stage, file format, and
+role have been provisioned and authorized. dbt then rebuilds its configured
+analytics models; ensure the target analytics schemas are authorized for those
+writes.
 
 ## Install in WSL2/Linux
 
@@ -124,15 +133,21 @@ it prints; do not commit them. For production, use a managed Airflow deployment
 and its supported secret backend instead of `standalone`.
 
 In another terminal with the same Airflow configuration, test the read-only
-local validation task, then trigger and monitor a full run:
+local validation task. Once Snowflake credentials and permissions are
+configured, run the full DAG manually and monitor it:
 
 ```bash
-airflow tasks test geopulse_daily_pipeline validate_existing_sources 2026-12-08
+airflow tasks test geopulse_daily_pipeline validate_existing_sources "$(date -u +%F)"
 airflow dags trigger geopulse_daily_pipeline
-airflow dags list-runs --dag-id geopulse_daily_pipeline
+airflow dags list-runs -d geopulse_daily_pipeline
 ```
 
-Monitor each task in the Airflow UI's Graph/Grid view and inspect its task log.
+The full DAG test and trigger both execute the Snowflake `MERGE` task; only
+trigger the full run once, and only when that refresh is authorized. The
+`airflow dags test geopulse_daily_pipeline "$(date -u +%F)"` command is an
+alternative for directly executing the DAG without relying on the scheduler;
+do not run it as well as the trigger for the same manual test. Monitor each
+task in the Airflow UI's Graph/Grid view and inspect its task log.
 Logs are also retained beneath `$AIRFLOW_HOME/logs`. To verify Snowflake access
 separately before a full run, configure the same Snowflake environment values
 and execute `"$GEOPULSE_PYTHON_EXECUTABLE"
@@ -144,5 +159,6 @@ In the current Windows workspace, the existing GPS/store/zone CSVs passed the
 local `--validate-only` check. Airflow is not installed here, Snowflake
 credentials are not configured, and the Spark/Sedona run has not been verified
 on this host (its Windows Hadoop `winutils.exe` prerequisite is missing).
-Those checks must be completed in the configured Linux/WSL environment; no
-warehouse-backed execution is claimed.
+The Airflow run, Snowflake connectivity/load, dbt build/tests, and final
+warehouse checks remain pending until run in the configured Linux/WSL
+environment; no warehouse-backed execution is claimed.
