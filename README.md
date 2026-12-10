@@ -524,3 +524,42 @@ connectivity has not been verified in this Windows workspace; the full DAG has
 not been executed here. See the [Week 4 Day 2 execution report](./reports/week4_day2_completion.md)
 for the checks that passed, exact blockers, and remaining run steps.
 
+### Week 4 Day 3: H3 hexagonal traffic
+
+The existing dependency declaration `h3>=4,<5` in `requirements.txt` is used
+by [`scripts/aggregate_h3_traffic.py`](./scripts/aggregate_h3_traffic.py).
+Resolution 8 (average edge length about 461 m; average area about 0.737 km²)
+provides local retail-scale cells and is comparable to the existing 500-meter
+store catchments. GPS timestamps are treated as Pune local wall time
+(`Asia/Kolkata`), matching the existing project convention.
+
+Run the processor from the project root:
+
+```powershell
+.\.venv\Scripts\python.exe scripts\aggregate_h3_traffic.py
+```
+
+The project interpreter uses Python `h3` when available. On Windows hosts where
+application-control policy blocks its native extension, the processor falls
+back to the already-installed frontend `h3-js` dependency:
+
+```powershell
+node frontend\scripts\aggregate_h3_traffic.cjs
+```
+
+Under `output/h3/`, the processor writes all-period, hourly, and daily cell
+CSV/GeoJSON files (`h3_cell_{total,hourly,daily}_traffic.*`) and
+`h3_validation_report.json`. Cell CSVs contain the H3 index, cell centroid,
+hour/date fields, ping and unique-device counts, and polygon geometry. Hourly
+timestamps are preserved as the local hour-start value. The legacy
+`h3_hourly_traffic.geojson` remains store-radius-filtered for the current
+`/api/hexagons` endpoint and dashboard. Validation rejects missing values,
+invalid coordinates, duplicate device/timestamp records, invalid H3 indexes,
+and any mismatch between source and aggregate ping totals.
+
+The Airflow task runs after the Sedona spatial joins and dbt analytics, before
+final checks. These new derived files are not currently loaded into Snowflake
+or modeled by dbt; no warehouse table changes are performed by this task.
+Executed local counts and any runtime limitations are recorded in the
+[Week 4 Day 3 report](./reports/week4_day3_completion.md).
+

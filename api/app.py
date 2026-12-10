@@ -385,7 +385,7 @@ def hexagons() -> Any:
         raise ApiConfigurationError(
             "Processed H3 traffic data is missing. Run "
             "scripts/aggregate_h3_traffic.py or "
-            "node scripts/aggregate_h3_traffic.js."
+            "node frontend/scripts/aggregate_h3_traffic.cjs."
         )
 
     try:

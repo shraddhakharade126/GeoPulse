@@ -1,26 +1,39 @@
-"""Aggregate existing GPS points into H3 hexagons and a 24-hour timeline."""
+"""Aggregate the existing GPS dataset into H3 cells and traffic timelines."""
 
-import csv
 import json
 import math
+import os
+import subprocess
+import sys
 from pathlib import Path
 
-import h3
 import numpy as np
 import pandas as pd
+
+try:
+    import h3
+except (ImportError, OSError) as exc:
+    h3 = None
+    H3_IMPORT_ERROR = exc
+else:
+    H3_IMPORT_ERROR = None
 
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 GPS_PATH = PROJECT_ROOT / "data" / "gps_pings.csv"
 STORES_PATH = PROJECT_ROOT / "data" / "store_locations.csv"
 OUTPUT_DIRECTORY = PROJECT_ROOT / "output" / "h3"
+NODE_SCRIPT = PROJECT_ROOT / "frontend" / "scripts" / "aggregate_h3_traffic.cjs"
 H3_RESOLUTION = 8
 EARTH_RADIUS_METERS = 6_371_008.8
 STORE_RADIUS_METERS = 500.0
+TIMEZONE = "Asia/Kolkata"
 
 
 def haversine_distance_meters(
-    latitudes: pd.Series, longitudes: pd.Series, store_latitude: float,
+    latitudes: pd.Series,
+    longitudes: pd.Series,
+    store_latitude: float,
     store_longitude: float,
 ) -> pd.Series:
     lat1 = latitudes.to_numpy(dtype="float64")
@@ -41,28 +54,185 @@ def haversine_distance_meters(
     )
 
 
-def validate_coordinates(gps: pd.DataFrame) -> None:
+def validate_gps(gps: pd.DataFrame) -> pd.DataFrame:
+    required = {"DeviceID", "Latitude", "Longitude", "Timestamp", "Location_Type"}
+    missing_columns = required - set(gps.columns)
+    if missing_columns:
+        raise ValueError(f"GPS dataset is missing columns: {sorted(missing_columns)}")
     if gps.empty:
         raise ValueError("GPS dataset is empty.")
-    required = {"DeviceID", "Latitude", "Longitude", "Timestamp", "Location_Type"}
-    missing = required - set(gps.columns)
-    if missing:
-        raise ValueError(f"GPS dataset is missing columns: {sorted(missing)}")
-    if gps[list(required)].isna().any().any():
-        raise ValueError("GPS dataset contains missing values.")
-    duplicate_keys = gps.duplicated(["DeviceID", "Timestamp"]).sum()
-    if duplicate_keys:
-        raise ValueError(f"GPS dataset contains {duplicate_keys} duplicate device/timestamp keys.")
+
+    gps = gps.copy()
+    gps["Latitude"] = pd.to_numeric(gps["Latitude"], errors="coerce")
+    gps["Longitude"] = pd.to_numeric(gps["Longitude"], errors="coerce")
+    gps["Timestamp"] = pd.to_datetime(
+        gps["Timestamp"], format="%Y-%m-%d %H:%M:%S", errors="coerce"
+    )
+    missing_values = int(gps[list(required)].isna().sum().sum())
+    blank_devices = int(gps["DeviceID"].astype("string").str.strip().eq("").sum())
+    invalid_coordinates = int(
+        (
+            gps["Latitude"].isna()
+            | gps["Longitude"].isna()
+            | ~gps["Latitude"].between(-90, 90)
+            | ~gps["Longitude"].between(-180, 180)
+        ).sum()
+    )
+    duplicate_records = int(gps.duplicated(["DeviceID", "Timestamp"]).sum())
+    validation_errors = []
+    if missing_values or blank_devices:
+        validation_errors.append(
+            f"{missing_values} missing values and {blank_devices} blank device IDs"
+        )
+    if invalid_coordinates:
+        validation_errors.append(f"{invalid_coordinates} invalid coordinates")
+    if duplicate_records:
+        validation_errors.append(
+            f"{duplicate_records} duplicate device/timestamp records"
+        )
+    if validation_errors:
+        raise ValueError("GPS validation failed: " + "; ".join(validation_errors))
+    return gps
+
+
+def geometry_for_cell(cell: str) -> dict:
+    boundary = h3.cell_to_boundary(cell)
+    coordinates = [[float(lon), float(lat)] for lat, lon in boundary]
+    coordinates.append(coordinates[0])
+    return {"type": "Polygon", "coordinates": [coordinates]}
+
+
+def enrich_aggregates(aggregates: pd.DataFrame) -> pd.DataFrame:
+    aggregates = aggregates.copy()
+    cells = aggregates["h3_index"].drop_duplicates().tolist()
+    if aggregates["h3_index"].isna().any():
+        raise ValueError("H3 assignment produced missing cell indexes.")
+    invalid_indexes = [cell for cell in cells if not h3.is_valid_cell(cell)]
+    if invalid_indexes:
+        raise ValueError(f"H3 assignment produced invalid cells: {invalid_indexes[:5]}")
+
+    centers = {cell: h3.cell_to_latlng(cell) for cell in cells}
+    geometries = {cell: geometry_for_cell(cell) for cell in cells}
+    aggregates["latitude"] = aggregates["h3_index"].map(
+        lambda cell: float(centers[cell][0])
+    )
+    aggregates["longitude"] = aggregates["h3_index"].map(
+        lambda cell: float(centers[cell][1])
+    )
+    aggregates["geometry"] = aggregates["h3_index"].map(
+        lambda cell: json.dumps(geometries[cell], separators=(",", ":"))
+    )
+    return aggregates
+
+
+def build_cell_aggregates(gps: pd.DataFrame) -> tuple[dict, dict, dict]:
+    gps = gps.copy()
+    gps["h3_index"] = [
+        h3.latlng_to_cell(float(latitude), float(longitude), H3_RESOLUTION)
+        for latitude, longitude in zip(gps["Latitude"], gps["Longitude"])
+    ]
+    if gps["h3_index"].isna().any():
+        raise ValueError("H3 assignment produced missing cell indexes.")
+
+    hourly = (
+        gps.assign(
+            timestamp=gps["Timestamp"].dt.floor("h"),
+            date=gps["Timestamp"].dt.strftime("%Y-%m-%d"),
+        )
+        .groupby(["h3_index", "timestamp", "date"], as_index=False)
+        .agg(total_pings=("DeviceID", "size"), unique_devices=("DeviceID", "nunique"))
+    )
+    hourly["hour"] = hourly["timestamp"].dt.hour
+    hourly["timestamp"] = hourly["timestamp"].dt.strftime("%Y-%m-%d %H:%M:%S")
+
+    daily = (
+        gps.assign(date=gps["Timestamp"].dt.strftime("%Y-%m-%d"))
+        .groupby(["h3_index", "date"], as_index=False)
+        .agg(total_pings=("DeviceID", "size"), unique_devices=("DeviceID", "nunique"))
+    )
+    daily["timestamp"] = ""
+    daily["hour"] = ""
+
+    total = (
+        gps.groupby("h3_index", as_index=False)
+        .agg(total_pings=("DeviceID", "size"), unique_devices=("DeviceID", "nunique"))
+    )
+    total["date"] = ""
+    total["timestamp"] = ""
+    total["hour"] = ""
+
+    return (
+        enrich_aggregates(hourly),
+        enrich_aggregates(daily),
+        enrich_aggregates(total),
+    )
+
+
+def write_cell_dataset(aggregates: pd.DataFrame, name: str) -> tuple[Path, Path]:
+    columns = [
+        "h3_index",
+        "latitude",
+        "longitude",
+        "timestamp",
+        "date",
+        "hour",
+        "total_pings",
+        "unique_devices",
+        "geometry",
+    ]
+    csv_path = OUTPUT_DIRECTORY / f"h3_cell_{name}_traffic.csv"
+    aggregates[columns].to_csv(csv_path, index=False)
+
+    features = []
+    for row in aggregates.itertuples(index=False):
+        geometry = json.loads(row.geometry)
+        properties = {
+            "h3_index": row.h3_index,
+            "h3_resolution": H3_RESOLUTION,
+            "latitude": float(row.latitude),
+            "longitude": float(row.longitude),
+            "timestamp": row.timestamp or None,
+            "date": row.date or None,
+            "hour": int(row.hour) if row.hour != "" else None,
+            "total_pings": int(row.total_pings),
+            "unique_devices": int(row.unique_devices),
+        }
+        features.append(
+            {"type": "Feature", "geometry": geometry, "properties": properties}
+        )
+    geojson_path = OUTPUT_DIRECTORY / f"h3_cell_{name}_traffic.geojson"
+    with geojson_path.open("w", encoding="utf-8") as output:
+        json.dump(
+            {
+                "type": "FeatureCollection",
+                "features": features,
+                "metadata": {
+                    "h3_resolution": H3_RESOLUTION,
+                    "timezone": TIMEZONE,
+                    "source": "Existing GPS CSV",
+                },
+            },
+            output,
+            ensure_ascii=False,
+            separators=(",", ":"),
+        )
+        output.write("\n")
+    return csv_path, geojson_path
 
 
 def assign_store_matches(gps: pd.DataFrame, stores: pd.DataFrame) -> pd.DataFrame:
+    required = {"StoreID", "StoreName", "Latitude", "Longitude"}
+    missing = required - set(stores.columns)
+    if missing:
+        raise ValueError(f"Store dataset is missing columns: {sorted(missing)}")
     frames = []
     for store in stores.itertuples(index=False):
+        latitude = float(store.Latitude)
+        longitude = float(store.Longitude)
+        if not -90 <= latitude <= 90 or not -180 <= longitude <= 180:
+            raise ValueError(f"Store {store.StoreID} has invalid coordinates.")
         distances = haversine_distance_meters(
-            gps["Latitude"],
-            gps["Longitude"],
-            float(store.Latitude),
-            float(store.Longitude),
+            gps["Latitude"], gps["Longitude"], latitude, longitude
         )
         matched = gps.loc[
             distances <= STORE_RADIUS_METERS,
@@ -73,24 +243,18 @@ def assign_store_matches(gps: pd.DataFrame, stores: pd.DataFrame) -> pd.DataFram
         frames.append(matched)
     if not frames:
         raise ValueError("No stores are available for H3 aggregation.")
-    matches = pd.concat(frames, ignore_index=True)
-    matches["Timestamp"] = pd.to_datetime(
-        matches["Timestamp"], format="%Y-%m-%d %H:%M:%S", errors="raise"
-    )
-    return matches
+    return pd.concat(frames, ignore_index=True)
 
 
-def build_aggregates(matches: pd.DataFrame) -> pd.DataFrame:
-    matches = matches.copy()
+def write_dashboard_outputs(gps: pd.DataFrame, stores: pd.DataFrame) -> int:
+    matches = assign_store_matches(gps, stores)
     matches["VisitDate"] = matches["Timestamp"].dt.strftime("%Y-%m-%d")
     matches["Hour"] = matches["Timestamp"].dt.hour
-    matches["H3Index"] = matches.apply(
-        lambda row: h3.latlng_to_cell(
-            float(row["Latitude"]), float(row["Longitude"]), H3_RESOLUTION
-        ),
-        axis=1,
-    )
-    return (
+    matches["H3Index"] = [
+        h3.latlng_to_cell(float(latitude), float(longitude), H3_RESOLUTION)
+        for latitude, longitude in zip(matches["Latitude"], matches["Longitude"])
+    ]
+    aggregates = (
         matches.groupby(
             ["VisitDate", "Hour", "StoreID", "StoreName", "H3Index"],
             as_index=False,
@@ -102,25 +266,16 @@ def build_aggregates(matches: pd.DataFrame) -> pd.DataFrame:
         .sort_values(["VisitDate", "Hour", "StoreID", "H3Index"])
         .reset_index(drop=True)
     )
+    if aggregates.empty:
+        raise ValueError("No store-filtered H3 dashboard aggregates were produced.")
 
-
-def build_feature_collection(aggregates: pd.DataFrame) -> dict:
+    aggregates.to_csv(OUTPUT_DIRECTORY / "h3_hourly_traffic.csv", index=False)
     features = []
     for row in aggregates.itertuples(index=False):
-        boundary = h3.cell_to_boundary(row.H3Index)
-        coordinates = [
-            [float(longitude), float(latitude)]
-            for latitude, longitude in boundary
-        ]
-        if coordinates:
-            coordinates.append(coordinates[0])
         features.append(
             {
                 "type": "Feature",
-                "geometry": {
-                    "type": "Polygon",
-                    "coordinates": [coordinates],
-                },
+                "geometry": geometry_for_cell(row.H3Index),
                 "properties": {
                     "h3_index": row.H3Index,
                     "h3_resolution": H3_RESOLUTION,
@@ -133,49 +288,113 @@ def build_feature_collection(aggregates: pd.DataFrame) -> dict:
                 },
             }
         )
-    return {
-        "type": "FeatureCollection",
-        "features": features,
-        "metadata": {
-            "h3_resolution": H3_RESOLUTION,
-            "store_radius_meters": STORE_RADIUS_METERS,
-            "timezone": "Asia/Kolkata",
-            "source": "Existing synthetic GPS CSV",
-        },
-    }
+    with (OUTPUT_DIRECTORY / "h3_hourly_traffic.geojson").open(
+        "w", encoding="utf-8"
+    ) as output:
+        json.dump(
+            {
+                "type": "FeatureCollection",
+                "features": features,
+                "metadata": {
+                    "h3_resolution": H3_RESOLUTION,
+                    "store_radius_meters": STORE_RADIUS_METERS,
+                    "timezone": TIMEZONE,
+                    "source": "Existing synthetic GPS CSV",
+                },
+            },
+            output,
+            ensure_ascii=False,
+            separators=(",", ":"),
+        )
+        output.write("\n")
+    return len(matches)
+
+
+def run_node_fallback() -> None:
+    if not NODE_SCRIPT.is_file():
+        raise RuntimeError(
+            "Python H3 could not be loaded and the Node H3 fallback is missing."
+        ) from H3_IMPORT_ERROR
+    print(
+        f"Python H3 unavailable ({H3_IMPORT_ERROR}); using the existing "
+        "h3-js runtime for this run.",
+        file=sys.stderr,
+    )
+    subprocess.run(
+        ["node", str(NODE_SCRIPT)],
+        cwd=PROJECT_ROOT,
+        check=True,
+    )
 
 
 def main() -> None:
-    gps = pd.read_csv(GPS_PATH)
+    if h3 is None:
+        run_node_fallback()
+        return
+
+    gps = validate_gps(pd.read_csv(GPS_PATH))
     stores = pd.read_csv(STORES_PATH)
-    validate_coordinates(gps)
-    required_store_columns = {"StoreID", "StoreName", "Latitude", "Longitude"}
-    if not required_store_columns.issubset(stores.columns):
-        raise ValueError("Store dataset does not contain the required columns.")
-
-    matches = assign_store_matches(gps, stores)
-    aggregates = build_aggregates(matches)
-    if aggregates.empty:
-        raise ValueError("No H3 aggregates were produced.")
-
     OUTPUT_DIRECTORY.mkdir(parents=True, exist_ok=True)
-    csv_path = OUTPUT_DIRECTORY / "h3_hourly_traffic.csv"
-    aggregates.to_csv(csv_path, index=False)
+    hourly, daily, total = build_cell_aggregates(gps)
+    expected_pings = len(gps)
+    hourly_pings = int(hourly["total_pings"].sum())
+    daily_pings = int(daily["total_pings"].sum())
+    total_pings = int(total["total_pings"].sum())
+    if not (hourly_pings == daily_pings == total_pings == expected_pings):
+        raise ValueError(
+            "H3 aggregate counts do not match the source GPS row count: "
+            f"source={expected_pings}, hourly={hourly_pings}, "
+            f"daily={daily_pings}, total={total_pings}."
+        )
 
-    geojson_path = OUTPUT_DIRECTORY / "h3_hourly_traffic.geojson"
-    feature_collection = build_feature_collection(aggregates)
-    with geojson_path.open("w", encoding="utf-8") as output:
-        json.dump(feature_collection, output, ensure_ascii=False, indent=2)
+    cell_files = {
+        "hourly": write_cell_dataset(hourly, "hourly"),
+        "daily": write_cell_dataset(daily, "daily"),
+        "total": write_cell_dataset(total, "total"),
+    }
+    matched_rows = write_dashboard_outputs(gps, stores)
+
+    report = {
+        "status": "passed",
+        "source": str(GPS_PATH.relative_to(PROJECT_ROOT)),
+        "source_rows": expected_pings,
+        "unique_devices": int(gps["DeviceID"].nunique()),
+        "invalid_coordinates": 0,
+        "missing_h3_indexes": 0,
+        "duplicate_device_timestamp_records": 0,
+        "hourly_aggregate_rows": len(hourly),
+        "daily_aggregate_rows": len(daily),
+        "total_cell_rows": len(total),
+        "hourly_total_pings": hourly_pings,
+        "daily_total_pings": daily_pings,
+        "total_pings": total_pings,
+        "h3_resolution": H3_RESOLUTION,
+        "resolution_rationale": (
+            "Resolution 8 has an average edge length of about 461 m and average "
+            "cell area of about 0.737 km2; it provides local retail-scale "
+            "visualization while remaining comparable to the existing 500 m "
+            "store catchments."
+        ),
+        "timezone": TIMEZONE,
+        "dashboard_store_matched_rows": matched_rows,
+        "outputs": {
+            name: [str(path.relative_to(PROJECT_ROOT)) for path in paths]
+            for name, paths in cell_files.items()
+        },
+    }
+    report_path = OUTPUT_DIRECTORY / "h3_validation_report.json"
+    with report_path.open("w", encoding="utf-8") as output:
+        json.dump(report, output, ensure_ascii=False, indent=2)
         output.write("\n")
 
+    print(f"H3 resolution {H3_RESOLUTION}: {report['resolution_rationale']}")
     print(
-        "H3 resolution 8 selected: average edge length is approximately 460 meters "
-        "and is appropriate for 500-meter store catchments."
+        f"Validated GPS rows: {expected_pings:,}; "
+        f"hourly={len(hourly):,}, daily={len(daily):,}, "
+        f"total cells={len(total):,}; input count reconciliation passed."
     )
-    print(f"Matched GPS/store points: {len(matches):,}")
-    print(f"Hourly H3 aggregates: {len(aggregates):,}")
-    print(f"CSV: {csv_path}")
-    print(f"GeoJSON: {geojson_path}")
+    print(f"Store-filtered dashboard rows preserved: {matched_rows:,}")
+    print(f"Validation report: {report_path}")
 
 
 if __name__ == "__main__":

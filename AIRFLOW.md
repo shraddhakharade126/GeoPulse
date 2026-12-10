@@ -16,23 +16,32 @@ failed or timed-out task blocks every downstream task:
 1. `validate_existing_sources` runs `scripts/load_to_snowflake.py
    --validate-only`; it validates the existing CSVs and does not connect to
    Snowflake or load data.
-2. `aggregate_h3_traffic` processes the existing GPS CSV into the H3 outputs
-   using `scripts/aggregate_h3_traffic.py`. It does not generate GPS data.
-3. `prepare_sedona_data` runs `scripts/prepare_spatial_data.py`.
-4. `create_store_catchments` runs `scripts/create_store_catchments.py` to
+2. `prepare_sedona_data` runs `scripts/prepare_spatial_data.py`.
+3. `create_store_catchments` runs `scripts/create_store_catchments.py` to
    build and validate the existing 500-meter catchments.
-5. `join_gps_to_stores` runs `scripts/join_gps_to_stores.py`.
-6. `load_snowflake_sources` runs `scripts/load_to_snowflake.py` to refresh
+4. `join_gps_to_stores` runs `scripts/join_gps_to_stores.py`.
+5. `load_snowflake_sources` runs `scripts/load_to_snowflake.py` to refresh
    Snowflake raw tables from the existing validated CSVs. The script stages
    each file and uses keyed `MERGE` operations; it does not append duplicate
    GPS rows or modify the local source files.
-7. `build_dbt_models` runs `dbt build` for the dbt project except the dedicated
+6. `build_dbt_models` runs `dbt build` for the dbt project except the dedicated
    cannibalization summary model.
-8. `run_cannibalization_analysis` builds `mart_cannibalization_summary` and its
+7. `run_cannibalization_analysis` builds `mart_cannibalization_summary` and its
    selected dbt tests.
+8. `aggregate_h3_traffic` processes every validated row in the existing GPS
+   CSV into total, hourly, and daily H3 CSV/GeoJSON datasets plus a validation
+   report. It also refreshes the legacy store-filtered GeoJSON consumed by
+   `/api/hexagons`. Python `h3` is used in the project runtime; `h3-js` is the
+   Windows fallback when application-control policy blocks the Python
+   extension. H3 runs after Sedona spatial processing and dbt analytics.
 9. `run_data_quality_checks` runs the hourly-footfall warehouse comparison and
    independent local overlap validation. dbt model/schema tests also run during
    the preceding build tasks.
+
+The new H3 datasets are local derived files, not Snowflake tables or dbt models.
+This DAG does not provision or alter an H3 warehouse table. H3 output remains
+available to the existing Flask API and Kepler.gl dashboard without changing
+the current store-filtered API contract.
 
 Tasks retry twice, with a five-minute initial delay and exponential backoff.
 Execution timeouts range from 20 minutes for source validation to two hours

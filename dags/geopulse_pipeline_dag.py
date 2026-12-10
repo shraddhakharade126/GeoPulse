@@ -44,14 +44,14 @@ def script_task(
 with DAG(
     dag_id="geopulse_daily_pipeline",
     description=(
-        "Validate existing data, process GPS and spatial outputs, refresh "
-        "Snowflake, build dbt analytics, and check quality"
+        "Validate existing data, process spatial outputs, refresh Snowflake, "
+        "build dbt analytics, aggregate H3 traffic, and check quality"
     ),
     schedule="30 2 * * *",
     start_date=datetime(2026, 1, 1, tzinfo=timezone.utc),
     catchup=False,
     max_active_runs=1,
-    tags=["geopulse", "snowflake", "dbt", "sedona"],
+    tags=["geopulse", "snowflake", "dbt", "sedona", "h3"],
     default_args={
         "owner": "geopulse",
         "depends_on_past": False,
@@ -67,11 +67,6 @@ with DAG(
         timedelta(minutes=20),
         "scripts/load_to_snowflake.py",
         "--validate-only",
-    )
-    process_gps = script_task(
-        "aggregate_h3_traffic",
-        timedelta(minutes=30),
-        "scripts/aggregate_h3_traffic.py",
     )
     prepare_sedona = script_task(
         "prepare_sedona_data",
@@ -109,6 +104,11 @@ with DAG(
         "--select",
         "mart_cannibalization_summary",
     )
+    process_h3 = script_task(
+        "aggregate_h3_traffic",
+        timedelta(minutes=45),
+        "scripts/aggregate_h3_traffic.py",
+    )
     quality_checks = BashOperator(
         task_id="run_data_quality_checks",
         bash_command=(
@@ -126,12 +126,12 @@ with DAG(
 
     (
         validate_sources
-        >> process_gps
         >> prepare_sedona
         >> create_catchments
         >> spatial_join
         >> load_snowflake
         >> dbt_build
         >> cannibalization
+        >> process_h3
         >> quality_checks
     )
