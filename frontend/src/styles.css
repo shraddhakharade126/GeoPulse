@@ -34,6 +34,11 @@ h1 { margin-bottom: 7px; font: 800 29px "Manrope", sans-serif; letter-spacing: -
 .error-banner, .loading-banner { margin: 0 0 16px; border-radius: 8px; padding: 11px 14px; font-size: 12px; }
 .error-banner { border: 1px solid #f1cbc7; color: #873e37; background: #fff2f0; }
 .loading-banner { color: #416e60; background: #e7f3ef; }
+.kpi-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; margin: 0 0 16px; }
+.kpi-card { display: grid; gap: 5px; min-width: 0; border: 1px solid #e5ece9; border-radius: 10px; padding: 13px 15px; background: #fff; box-shadow: 0 3px 14px #18352b08; }
+.kpi-card span { color: #77857f; font-size: 10px; font-weight: 700; }
+.kpi-card strong { color: #1d5e4d; font: 800 22px "Manrope", sans-serif; letter-spacing: -.5px; }
+.kpi-card small { color: #9aa59f; font-size: 9px; }
 .content-grid { display: grid; grid-template-columns: minmax(0, 1.65fr) minmax(330px, .85fr); gap: 16px; }
 .panel { border: 1px solid #e5ece9; border-radius: 12px; background: #fff; box-shadow: 0 3px 14px #18352b08; }
 .map-panel, .traffic-panel, .table-panel { min-width: 0; padding: 17px; }
@@ -43,6 +48,13 @@ h1 { margin-bottom: 7px; font: 800 29px "Manrope", sans-serif; letter-spacing: -
 .loading-label { color: #48836f; font-size: 10px; }
 .map-frame { position: relative; height: 405px; overflow: hidden; border: 1px solid #e5ece9; border-radius: 8px; background: #edf2f0; }
 .map-frame > div { height: 100%; }
+.map-data-controls { display: flex; align-items: center; justify-content: space-between; gap: 16px; margin: 2px 0 11px; }
+.resolution-badge { display: grid; gap: 3px; border-radius: 7px; padding: 7px 10px; color: #26745f; background: #eaf5f0; font-size: 10px; font-weight: 700; white-space: nowrap; }
+.resolution-badge span { color: #84958d; font-size: 8px; font-weight: 500; }
+.intensity-control { display: grid; width: min(390px, 60%); gap: 4px; color: #718079; font-size: 9px; }
+.intensity-control span { display: flex; justify-content: space-between; gap: 8px; }
+.intensity-control strong { color: #26745f; }
+.intensity-control input { width: 100%; accent-color: #b64c34; }
 .map-token-note { position: absolute; z-index: 20; right: 12px; bottom: 12px; max-width: 270px; border: 1px solid #d9e3df; border-radius: 6px; padding: 7px 9px; color: #51645c; background: #fffffff2; font-size: 10px; }
 .map-token-note code { color: #1d725d; }
 .map-legend { display: flex; align-items: center; flex-wrap: wrap; gap: 15px; padding: 11px 3px 0; color: #687871; font-size: 10px; }
@@ -53,15 +65,26 @@ h1 { margin-bottom: 7px; font: 800 29px "Manrope", sans-serif; letter-spacing: -
 .legend-footfall { background: #d29142; }
 .legend-h3 { background: #7a67c8; border-radius: 2px; }
 .map-legend .legend-note { margin-left: auto; color: #98a39f; }
+.traffic-ramp { width: 105px; height: 8px; border-radius: 8px; background: linear-gradient(90deg, #39a77c, #f3c34f, #d9533f); }
+.cell-details { display: flex; align-items: center; flex-wrap: wrap; gap: 9px 16px; margin: 10px 0 0; border: 1px solid #e9e3d1; border-radius: 7px; padding: 9px 11px; color: #65756e; background: #fffcf2; font-size: 9px; }
+.cell-details strong { color: #765d24; }
+.cell-details span:first-of-type { color: #3c594d; font-family: Consolas, monospace; }
 .timeline { display: grid; gap: 7px; margin-top: 12px; padding: 10px 3px 2px; }
 .timeline-heading { display: flex; justify-content: space-between; align-items: center; color: #687871; font-size: 10px; }
 .timeline-heading strong { color: #287e69; font-size: 11px; }
 .timeline input { width: 100%; accent-color: #287e69; }
+.playback-controls { display: flex; align-items: center; gap: 7px; }
+.playback-controls button { border: 1px solid #dce8e3; border-radius: 6px; padding: 6px 12px; color: #276f5b; background: #fff; font-size: 10px; font-weight: 700; cursor: pointer; }
+.playback-controls button:first-child { border-color: #287e69; color: #fff; background: #287e69; }
+.playback-controls button:disabled { opacity: .45; cursor: default; }
+.playback-controls span { margin-left: auto; color: #87958f; font-size: 9px; }
+.scope-note { margin: 0; color: #94a099; font-size: 9px; line-height: 1.45; }
 .traffic-panel { display: flex; flex-direction: column; min-height: 475px; }
 .hour-chart { height: 290px; display: grid; grid-template-columns: repeat(24, minmax(0, 1fr)); align-items: end; gap: 4px; border-bottom: 1px solid #e7eeeb; padding: 17px 4px 0; background: repeating-linear-gradient(to bottom, transparent 0, transparent 71px, #edf2f0 72px); }
 .hour-column { height: 100%; position: relative; display: flex; align-items: end; justify-content: center; }
 .hour-bar { width: min(14px, 80%); min-height: 2px; border-radius: 4px 4px 0 0; background: linear-gradient(180deg, #5fb99a, #27876d); }
 .hour-column:nth-child(2n) .hour-bar { background: linear-gradient(180deg, #8ccfb3, #4a9b7e); }
+.hour-column-selected .hour-bar { background: linear-gradient(180deg, #f3c34f, #d9533f); box-shadow: 0 0 0 2px #f7e9c9; }
 .hour-label { position: absolute; bottom: -19px; color: #89958f; font-size: 8px; transform: translateX(-50%); left: 50%; }
 .no-data { min-height: 290px; display: grid; place-items: center; padding: 18px; color: #83918b; text-align: center; font-size: 12px; }
 .chart-caption { display: flex; justify-content: space-between; align-items: center; margin-top: 24px; color: #95a09b; font-size: 9px; }
@@ -82,6 +105,7 @@ footer { display: flex; justify-content: space-between; gap: 15px; padding-top: 
 @media (max-width: 1120px) {
   .heading { align-items: start; flex-direction: column; }
   .content-grid { grid-template-columns: 1fr; }
+  .kpi-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .traffic-panel { min-height: 410px; }
   .hour-chart { height: 230px; }
 }
@@ -92,8 +116,13 @@ footer { display: flex; justify-content: space-between; gap: 15px; padding-top: 
   .filters { display: grid; width: 100%; grid-template-columns: 1fr 1fr; }
   .filters label, .filters input, .filters select { width: 100%; min-width: 0; }
   .filters button { grid-column: 1 / -1; }
+  .kpi-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+  .kpi-card { padding: 11px; }
+  .kpi-card strong { font-size: 19px; }
   .tables-grid { grid-template-columns: 1fr; }
   .map-frame { height: 360px; }
+  .map-data-controls { align-items: stretch; flex-direction: column; gap: 9px; }
+  .intensity-control { width: 100%; }
   .map-legend .legend-note { margin-left: 0; width: 100%; }
   footer { flex-direction: column; }
 }

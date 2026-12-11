@@ -47,6 +47,10 @@ development origin.
 - `GET /api/hexagons` — processed H3 GeoJSON with optional `date`, `hour`
   (`0`-`23`), and `store_id` filters. H3 resolution 8 aggregates use the
   existing GPS CSV and 500-meter store matching.
+- `GET /api/h3/cells` — whole-dataset H3 GeoJSON from
+  `output/h3/h3_cell_hourly_traffic.geojson`, with optional `date` and `hour`
+  (`0`-`23`) filters. This endpoint reads locally generated Day 3 H3 results
+  and does not connect to Snowflake.
 
 The optional `store_id` and `time_period` query filters are validated and SQL
 values are parameterized. Server errors are logged locally and returned without

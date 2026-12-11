@@ -420,6 +420,59 @@ def hexagons() -> Any:
     )
 
 
+@app.get("/api/h3/cells")
+def h3_cells() -> Any:
+    """Return whole-dataset hourly H3 cells generated from the existing GPS CSV."""
+    cell_path = os.path.join(ROOT, "output", "h3", "h3_cell_hourly_traffic.geojson")
+    date_value = request.args.get("date", "").strip()
+    hour_value = request.args.get("hour", "").strip()
+    if date_value:
+        if not re.fullmatch(r"\d{4}-\d{2}-\d{2}", date_value):
+            raise InvalidRequest("date must use YYYY-MM-DD format.")
+        try:
+            date.fromisoformat(date_value)
+        except ValueError as exc:
+            raise InvalidRequest("date must use YYYY-MM-DD format.") from exc
+    if hour_value:
+        if not re.fullmatch(r"\d{1,2}", hour_value):
+            raise InvalidRequest("hour must be an integer from 0 to 23.")
+        if not 0 <= int(hour_value) <= 23:
+            raise InvalidRequest("hour must be an integer from 0 to 23.")
+    if not os.path.isfile(cell_path):
+        raise ApiConfigurationError(
+            "Whole-dataset H3 traffic is missing. Run "
+            "scripts/aggregate_h3_traffic.py to generate it."
+        )
+
+    try:
+        with open(cell_path, "r", encoding="utf-8") as source:
+            feature_collection = json.load(source)
+    except (OSError, json.JSONDecodeError) as exc:
+        LOGGER.exception("Could not read whole-dataset H3 GeoJSON")
+        raise RuntimeError("The whole-dataset H3 data is unavailable.") from exc
+
+    filtered = []
+    for feature in feature_collection.get("features", []):
+        properties = feature.get("properties", {})
+        if date_value and properties.get("date") != date_value:
+            continue
+        if hour_value and properties.get("hour") != int(hour_value):
+            continue
+        filtered.append(feature)
+
+    return jsonify(
+        {
+            "type": "FeatureCollection",
+            "features": filtered,
+            "metadata": {
+                **feature_collection.get("metadata", {}),
+                "filtered_feature_count": len(filtered),
+            },
+            "timezone": "Asia/Kolkata",
+        }
+    )
+
+
 if __name__ == "__main__":
     app.run(
         host=os.getenv("API_HOST", "127.0.0.1"),

@@ -1,7 +1,7 @@
 import json
 import os
 import unittest
-from unittest.mock import patch
+from unittest.mock import mock_open, patch
 
 from api.app import ApiConfigurationError, _connect, app
 
@@ -180,6 +180,64 @@ class GeoPulseApiTests(unittest.TestCase):
             self.assertEqual(feature["properties"]["visit_date"], "2026-11-15")
             self.assertEqual(feature["properties"]["hour"], 18)
             self.assertEqual(feature["properties"]["store_id"], "STORE001")
+
+    @patch("api.app.os.path.isfile", return_value=True)
+    @patch(
+        "builtins.open",
+        new_callable=mock_open,
+        read_data=json.dumps({
+            "type": "FeatureCollection",
+            "features": [
+                {
+                    "type": "Feature",
+                    "geometry": {"type": "Polygon", "coordinates": []},
+                    "properties": {
+                        "h3_index": "8860884051fffff",
+                        "date": "2026-11-15",
+                        "hour": 0,
+                        "total_pings": 12,
+                        "unique_devices": 12,
+                    },
+                },
+                {
+                    "type": "Feature",
+                    "geometry": {"type": "Polygon", "coordinates": []},
+                    "properties": {
+                        "h3_index": "8860884053fffff",
+                        "date": "2026-11-15",
+                        "hour": 1,
+                        "total_pings": 10,
+                        "unique_devices": 9,
+                    },
+                },
+            ],
+            "metadata": {"h3_resolution": 8},
+        }),
+    )
+    def test_h3_cells_reads_and_filters_hourly_cell_data(self, source, isfile):
+        response = self.client.get("/api/h3/cells?date=2026-11-15&hour=0")
+
+        self.assertEqual(response.status_code, 200)
+        body = response.get_json()
+        self.assertEqual(len(body["features"]), 1)
+        properties = body["features"][0]["properties"]
+        self.assertEqual(properties["h3_index"], "8860884051fffff")
+        self.assertEqual(properties["total_pings"], 12)
+        self.assertEqual(properties["unique_devices"], 12)
+        self.assertEqual(body["metadata"]["h3_resolution"], 8)
+
+    def test_h3_cells_rejects_invalid_hour(self):
+        response = self.client.get("/api/h3/cells?hour=24")
+
+        self.assertEqual(response.status_code, 400)
+        self.assertIn("0 to 23", response.get_json()["error"])
+
+    @patch("api.app.os.path.isfile", return_value=False)
+    def test_h3_cells_reports_missing_processed_artifact(self, isfile):
+        response = self.client.get("/api/h3/cells")
+
+        self.assertEqual(response.status_code, 503)
+        self.assertIn("aggregate_h3_traffic.py", response.get_json()["error"])
 
     @patch("api.app._query_rows")
     def test_window_summary_rejects_daily_filters(self, query_rows):

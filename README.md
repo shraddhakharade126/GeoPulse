@@ -563,3 +563,34 @@ or modeled by dbt; no warehouse table changes are performed by this task.
 Executed local counts and any runtime limitations are recorded in the
 [Week 4 Day 3 report](./reports/week4_day3_completion.md).
 
+### Week 4 Day 4: Interactive Kepler.gl traffic map
+
+The existing React/Kepler application now loads complete hourly H3 polygons
+from `GET /api/h3/cells?date=YYYY-MM-DD`; selecting **Store-matched pings**
+continues to use `GET /api/hexagons`. The Day 3 H3 results are read through
+Flask and remain separate from Snowflake credentials. Store locations,
+catchments, and existing hourly dbt summaries still use the current API.
+
+The 00:00–23:00 slider filters the already-loaded hourly H3 records locally.
+Play advances through the actual hour buckets, Pause stops, and Reset returns
+to 00:00. Minimum pings per cell is derived from the returned H3 values.
+Resolution 8 is the only resolution in the current dataset. The map uses
+Kepler's extruded GeoJSON polygons with ping count controlling both color and
+height; hover/click tooltips and the selected-cell panel expose the H3 index,
+ping count, and cell-level unique devices. The unique-device KPI is explicitly
+a sum of per-cell counts, since one device can appear in more than one cell.
+
+The date controls keep the existing date-range API behavior; the H3 map uses
+the selected **From** date. A Mapbox public token is still required for the
+basemap. Snowflake/API credentials remain server-side. Run the existing
+frontend build and API tests with:
+
+```powershell
+.\.venv\Scripts\python.exe -m unittest api.tests.test_app -v
+cd frontend
+npm run build
+```
+
+The actual browser/API validation and any limits caused by local configuration
+are recorded in the [Week 4 Day 4 report](./reports/week4_day4_completion.md).
+
