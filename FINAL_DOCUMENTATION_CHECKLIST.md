@@ -12,6 +12,12 @@
   limitations in [FINAL_PROJECT_REPORT.md](./FINAL_PROJECT_REPORT.md).
 - [x] 12-slide internship presentation structure in
   [PRESENTATION_OUTLINE.md](./PRESENTATION_OUTLINE.md).
+- [x] Final feature verification and submission checklist in
+  [FINAL_SUBMISSION_REPORT.md](./FINAL_SUBMISSION_REPORT.md).
+- [x] Step-by-step demonstration sequence in
+  [DEMONSTRATION_GUIDE.md](./DEMONSTRATION_GUIDE.md).
+- [x] 30 concise reviewer questions and answers in
+  [REVIEWER_QA.md](./REVIEWER_QA.md).
 - [x] Existing API endpoint/configuration documentation retained in
   [api/README.md](./api/README.md).
 - [x] Existing Linux/WSL2 Airflow installation and execution instructions

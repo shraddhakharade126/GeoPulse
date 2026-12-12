@@ -319,6 +319,9 @@ Airflow screenshots remain pending the configured services; see the
 
 - [Project architecture and Mermaid data-flow diagram](./PROJECT_ARCHITECTURE.md)
 - [Final project report and verified results](./FINAL_PROJECT_REPORT.md)
+- [Final submission verification and checklist](./FINAL_SUBMISSION_REPORT.md)
+- [Live demonstration sequence](./DEMONSTRATION_GUIDE.md)
+- [Reviewer questions and answers](./REVIEWER_QA.md)
 - [API documentation](./api/README.md)
 - [Airflow setup and operating guide](./AIRFLOW.md)
 - [Dated implementation and validation reports](./reports/)

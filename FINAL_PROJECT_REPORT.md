@@ -189,9 +189,11 @@ Executed locally on 2026-12-11:
 | Check | Result | Scope |
 |---|---|---|
 | `scripts/load_to_snowflake.py --validate-only` | **Passed** | Existing CSVs; 100,000 GPS rows, 10,000 devices, 12 stores, 8 zones; no missing values or duplicate GPS records |
+| `python -m py_compile generate_gps_data.py` | **Passed** | Syntax only; generator was deliberately not run to preserve the existing datasets |
 | `python -m unittest discover -s api\tests` | **Passed: 18 tests** | Flask response/filter behavior with mocked Snowflake query results |
 | `python -m unittest discover -s scripts\tests` | **Passed: 4 tests** | H3 processor input validation |
 | `npm run build` in `frontend/` | **Passed** | Vite production build; warnings remain for upstream dependencies and large output bundles |
+| Existing H3 CSV reconciliation | **Passed** | Re-read current hourly, daily, and total CSVs; each reconciled to 100,000 pings |
 | Previously recorded H3 independent reconciliation | **Passed** | Source-to-hour/day/total ping count reconciliation; details in Week 4 Day 3 report |
 | Previously recorded local overlap SQL/Python comparison | **Passed** | Local synthetic Haversine match calculation |
 
@@ -204,8 +206,9 @@ Not verified in this environment:
   is missing.
 - Airflow scheduler or DAG execution. Airflow is not installed here.
 - A Mapbox-backed Kepler basemap. `VITE_MAPBOX_TOKEN` is not configured.
-- The requested Airflow and dashboard screenshot set. Captures are not
-  fabricated; live services and warehouse data are prerequisites.
+- The full React/Kepler and Airflow screenshot set. Three genuine screenshots
+  from the local Leaflet audit dashboard are available, but live React,
+  warehouse, and Airflow captures remain pending.
 
 ## 13. Results and limitations
 
@@ -230,8 +233,8 @@ latency, or application memory benchmark is claimed.
   API responses against independent SQL/Python calculations.
 - Validate the Sedona outputs and compare projected-buffer results with
   Snowflake distance results near catchment boundaries.
-- Capture actual dashboard and Airflow screenshots after those live services
-  and required map configuration are available.
+- Capture the remaining React/Kepler and Airflow screenshots after those live
+  services and required map configuration are available.
 - Review the Kepler dependency advisories and large bundle; evaluate
   dependency-safe code splitting before production use.
 - Extend the H3 data date range and evaluate multiple H3 resolutions only
