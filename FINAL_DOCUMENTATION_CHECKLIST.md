@@ -1,6 +1,6 @@
 # Final Documentation and Presentation Checklist
 
-**Reviewed:** 2026-12-11
+**Reviewed:** 2026-12-15
 
 ## Documentation deliverables
 
@@ -61,3 +61,6 @@ React frontend, and run Airflow in the documented Linux/WSL2 environment.
 Capture screenshots directly from those running applications. The required
 Snowflake, Airflow, and Mapbox prerequisites are currently absent; those
 screenshots are pending, not completed.
+
+The Week 4 Day 7 final review is recorded in
+[reports/week4_day7_completion.md](./reports/week4_day7_completion.md).
